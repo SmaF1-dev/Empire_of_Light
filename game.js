@@ -1,7 +1,7 @@
 (function(){
 'use strict';
 const E=Engine,$=id=>document.getElementById(id),KEY='svetovoy-v3-save',GOAL=2850,NEED=21;
-let s=null,shown='home',choice=0,tutorial=false,paused=false,last=performance.now(),now=0,saveAt=0,shopOpen=false,viewTree=false,marketKey='',statusKey='',stockKey='',lastPanel='',notice='',labelsKey='',stationsKey='';
+let s=null,shown='home',choice=0,tutorial=false,paused=false,last=performance.now(),now=0,saveAt=0,shopOpen=false,viewTree=false,marketKey='',statusKey='',stockKey='',lastPanel='',notice='',labelsKey='',stationsKey='',facing=1;
 const names={craft:'Сборка',upgrade:'Установка диммера',sell:'Продажа',move:'Ходьба'};
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('ru-RU'):'нет';
 const sign=n=>(n>0?'+':'')+fmt(n);
@@ -20,7 +20,7 @@ function closeDialog(){$('overlay').hidden=true;paused=shown==='home';last=perfo
 function meter(v,max,cl=''){return '<div class="meter '+cl+'"><i style="width:'+Math.max(0,Math.min(100,max?v/max*100:0))+'%"></i></div>';}
 function row(label,value,cl=''){return '<div class="row"><span>'+label+'</span><b class="'+cl+'">'+value+'</b></div>';}
 function order(type,title,sub,count){return '<div class="order"><img src="'+asset(type)+'" alt=""><div class="details"><b>'+title+'</b><small>'+sub+'</small></div><strong>'+count+'</strong></div>';}
-function act(k,title,sub,art,i,disabled){return '<button class="action '+(k==='sell'?'primary':'')+'" data-action="'+k+'" '+(disabled?'disabled':'')+'><img src="'+asset(art)+'" alt=""><span class="details"><b>'+title+'</b><small>'+sub+'</small></span><span class="key">'+i+'</span></button>';}
+function act(k,title,sub,art,disabled){return '<button class="action '+(k==='sell'?'primary':'')+'" data-action="'+k+'" '+(disabled?'disabled':'')+'><img src="'+asset(art)+'" alt=""><span class="details"><b>'+title+'</b><small>'+sub+'</small></span></button>';}
 function tutorialMessage(){
  if(!tutorial||s.day!==0)return '';
  if(s.phase==='break')return 'Твоя первая смена. Начни работу, затем нажми на верстак. Лампу можно продать на стойке справа.';
@@ -33,6 +33,29 @@ function status(){
  if(s.phase==='shift')html+='<span class="stat">Время <b class="'+(h.left<12?'urgent':'')+'">'+time(h.left)+'</b></span>';
  else html+='<span class="stat">Рынок <b>'+(Math.floor(s.day/5)+1)+' / 6</b></span>';
  if(html!==statusKey){$('status').innerHTML=html;statusKey=html;}
+}
+// Use the same travel timing as the engine, but animate along the visible stairs.
+const floorHeights=[2.2,38.1,67.9];
+function floorBottom(floor){
+ const lo=Math.max(0,Math.min(2,Math.floor(floor))),hi=Math.min(2,lo+1);
+ return floorHeights[lo]+(floorHeights[hi]-floorHeights[lo])*(floor-lo);
+}
+function workerPose(pos,j){
+ if(!j)return {position:pos,moving:false,climbing:false,direction:0};
+ let a=j.from,b=j.to,t=Math.min(j.elapsed,j.travel);
+ if(!j.travel||j.elapsed>=j.travel)return {position:b,moving:false,climbing:false,direction:0};
+ const line=(from,to,progress,climbing=false)=>({position:{x:from.x+(to.x-from.x)*progress,floor:from.floor+(to.floor-from.floor)*progress},moving:true,climbing,direction:Math.sign(to.x-from.x)});
+ if(a.floor===b.floor)return line(a,b,t/j.travel);
+ const first=Math.abs(a.x-12)*.035,last=Math.abs(b.x-12)*.035;
+ if(first&&t<first)return line(a,{x:12,floor:a.floor},t/first);
+ t-=first;
+ const stairTime=Math.abs(a.floor-b.floor)*1.9;
+ if(t<stairTime){
+  let steps=t/1.9,level=Math.floor(steps),part=steps-level,sign=Math.sign(b.floor-a.floor),base=a.floor+level*sign;
+  const mid={x:4.4,floor:base+sign*.5},from={x:12,floor:base},to={x:12,floor:base+sign};
+  return part<.5?line(from,mid,part*2,true):line(mid,to,(part-.5)*2,true);
+ }
+ return line({x:12,floor:b.floor},b,last?Math.min(1,(t-stairTime)/last):1);
 }
 function world(){
  const h=s.shift,c=E.config(s.day,s.mask),live=s.phase==='shift',pos=live?h.position:{floor:0,x:57};
@@ -47,15 +70,19 @@ function world(){
  }else if(s.phase==='break')stations.push(['shop','Доска улучшений',70,79]);
  const markup=stations.map(([k,title,x,y])=>'<button class="station '+(h?.job?.k===k?'active':'')+'" data-action="'+k+'" style="left:'+x+'%;top:'+y+'%" '+(live&&!E.available(s,k)?'disabled':'')+'>'+title+'</button>').join('');
  if(stationsKey!==markup){stationsKey=markup;$('stations').innerHTML=markup;}
- let p={...pos},j=live?h.job:null,walk=false;
- if(j){let a=j.from,b=j.to,k=Math.min(1,j.travel?j.elapsed/j.travel:1);walk=k<1;
-   if(a.floor!==b.floor){if(k<.33){p.x=a.x+(12-a.x)*k/.33;p.floor=a.floor;}else if(k<.67){p.x=12;p.floor=a.floor+(b.floor-a.floor)*(k-.33)/.34;}else{p.floor=b.floor;p.x=12+(b.x-12)*(k-.67)/.33;}}
-   else {p.x=a.x+(b.x-a.x)*k;p.floor=a.floor;}
+ let j=live?h.job:null,pose=workerPose(pos,j),p=pose.position,walk=pose.moving;
+ if(pose.direction)facing=pose.direction;
+ const worker=$('worker'),frameIndex=walk?(pose.climbing?10+Math.floor(j.elapsed*7)%4:2+Math.floor(j.elapsed*9)%8):j&&j.k!=='move'?14+Math.floor(j.elapsed*4)%2:Math.floor(now/100)%40===39?1:0;
+ worker.style.left=p.x+'%';worker.style.bottom=floorBottom(p.floor)+'%';
+ worker.style.setProperty('--facing',String(facing));worker.style.backgroundPosition=(frameIndex/15*100)+'% 0';
+ if(j&&j.k!=='move'){$('workBubble').hidden=false;$('workBubble').style.left=p.x+'%';$('workBubble').style.top=(85-floorBottom(p.floor))+'%';$('workBubble').textContent=walk?'Иду к участку':names[j.k]+' · '+Math.ceil(j.duration-j.elapsed)+' с';}else $('workBubble').hidden=true;
+ let inv=live?h.normal+':'+h.dim:'0:0';if(inv!==stockKey){
+  stockKey=inv;
+  const counter=(type,title,n)=>n>0?'<span class="stock-count" title="'+title+': '+n+'" aria-label="'+title+': '+n+'"><img src="'+asset(type)+'" alt=""><b>×'+n+'</b></span>':'';
+  $('stockVisual').innerHTML=live?counter('lamp','Обычные лампы',h.normal)+counter('dimmer','Лампы с диммером',h.dim):'';
  }
- $('worker').style.left=p.x+'%';$('worker').style.bottom=(2.2+p.floor*33.1)+'%';$('worker').classList.toggle('walking',walk);
- if(j&&j.k!=='move'){$('workBubble').hidden=false;$('workBubble').style.left=p.x+'%';$('workBubble').style.top=(78-p.floor*33.1)+'%';$('workBubble').textContent=walk?'Иду к участку':names[j.k]+' · '+Math.ceil(j.duration-j.elapsed)+' с';}else $('workBubble').hidden=true;
- let inv=live?h.normal+':'+h.dim:'0:0';if(inv!==stockKey){stockKey=inv;$('stockVisual').innerHTML=live?Array.from({length:Math.min(4,h.normal)},()=>'<img src="'+asset('lamp')+'" alt="">').concat(Array.from({length:Math.min(4-Math.min(4,h.normal),h.dim)},()=>'<img src="'+asset('dimmer')+'" alt="">')).join(''):'';}
- let hint=notice||(live?(j?(walk?'Рабочий перемещается по цеху.':names[j.k]+'. Дождись завершения операции.'):'Выбери участок или действие справа.'):s.phase==='break'?'Цех закрыт. Купи оборудование или начни смену.':s.phase==='report'?'Смена окончена. Посмотри отчёт и решения.':'Контракт завершён.');
+
+ let hint=notice||(live?(j?(walk?'Рабочий перемещается по цеху.':names[j.k]+'. Дождись завершения операции.'):'Нажми на свободное место, чтобы пройти туда, или на участок, чтобы работать.'):s.phase==='break'?'Цех закрыт. Купи оборудование или начни смену.':s.phase==='report'?'Смена окончена. Посмотри отчёт и решения.':'Контракт завершён.');
  $('hint').textContent=hint;
  let mk=s.day+':'+s.phase;if(mk!==marketKey){marketKey=mk;$('market').innerHTML='<b>'+c.market+'</b><small>'+c.story+'</small>';$('chapterProgress').innerHTML=Array.from({length:6},(_,i)=>'<span class="'+(i<c.phase?'done':i===c.phase?'current':'')+'" title="'+E.markets[i][0]+'"></span>').join('');}
 }
@@ -77,7 +104,7 @@ function breakPanel(){
 function shiftPanel(){
  let h=s.shift,c=h.c,p=E.profit(h),left=h.left,j=h.job,live=j?Math.min(100,j.elapsed/j.duration*100):0;
  let html='<h2>Рабочая смена</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('Прибыль / план',fmt(p)+' / '+fmt(h.plan.target),p>=h.plan.target?'green':p<0?'red':'gold')+meter(p,h.plan.target,p<0?'danger':'')+row('Выручка',fmt(h.revenue))+row('Материалы',fmt(h.spent))+'</div>';
- html+='<div class="actions">'+act('craft','Собрать лампу',c.baseTime.toFixed(1).replace('.',',')+' с · '+c.baseCost+' мон. / '+c.baseEnergy+' эн.','lamp','1',!E.available(s,'craft'))+act('upgrade','Установить диммер',c.dim?'3,5 с · 3 мон. / 2 эн.':'Нужен этаж электроники','dimmer','2',!E.available(s,'upgrade'))+act('sell','Продать готовые','Все доступные заказы · '+c.sellTime+' с','lamp','3',!E.available(s,'sell'))+'</div>';
+ html+='<div class="actions">'+act('craft','Собрать лампу',c.baseTime.toFixed(1).replace('.',',')+' с · '+c.baseCost+' мон. / '+c.baseEnergy+' эн.','lamp',!E.available(s,'craft'))+act('upgrade','Установить диммер',c.dim?'3,5 с · 3 мон. / 2 эн.':'Нужен этаж электроники','dimmer',!E.available(s,'upgrade'))+act('sell','Продать готовые','Все доступные заказы · '+c.sellTime+' с','lamp',!E.available(s,'sell'))+'</div>';
  html+='<div class="section" id="jobBox" '+(!j?'hidden':'')+'>'+row(j?names[j.k]:'Работа','<span id="jobPercent">'+Math.round(live)+'%</span>')+'<div class="meter goldbar"><i id="jobMeter" style="width:'+live+'%"></i></div></div>';
  html+='<div class="section"><h3>Заказы покупателей</h3>'+order('lamp','Обычная','Цена '+c.price+' · осталось '+Math.max(0,c.normalDemand-h.soldN),h.soldN+' / '+c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','С диммером','Цена '+c.dimPrice+(c.dim?' · осталось '+(c.dimDemand-h.soldD):' · участок закрыт'),h.soldD+' / '+c.dimDemand):'')+'</div>';
  html+='<div class="section">'+row('Детали',h.parts+' / '+c.parts)+meter(h.parts,c.parts)+row('Энергия',h.energy+' / '+c.energy)+meter(h.energy,c.energy,'goldbar')+row('Готовые на складе',h.normal+' обыч. / '+h.dim+' дим.')+'</div>';
@@ -129,11 +156,11 @@ $('menuBtn').onclick=()=>dialog('<h2>Пауза</h2><p>Время останов
 $('dialog').addEventListener('click',e=>{let k=e.target.closest('[data-dialog]')?.dataset.dialog;if(!k)return;if(k==='cancel')closeDialog();if(k==='new'||k==='tutorial'){closeDialog();newGame(k==='tutorial');}if(k==='home'){save();openHome();}if(k==='finish'){closeDialog();E.finish(s);viewTree=true;save();$('panel').scrollTop=0;render(true);}});
 document.addEventListener('click',e=>{let t=e.target.closest('[data-action]');if(t&&!t.disabled){action(t.dataset.action);return;}let b=e.target.closest('[data-buy]');if(b&&!paused&&s?.phase==='break'){choice=Number(b.dataset.buy);render(true);}});
 $('scene').addEventListener('click',e=>{if(e.target.closest('button')||paused||s?.phase!=='shift'||s.shift.job)return;let z=$('scene').getBoundingClientRect(),x=Math.max(8,Math.min(94,(e.clientX-z.left)/z.width*100)),y=(e.clientY-z.top)/z.height;let f=y<.313?2:y<.629?1:0;if(f===2&&!E.has(s.mask,2)||f===1&&!E.has(s.mask,1)){notify('Сначала открой этот этаж.');return;}if(E.move(s,{x,floor:f}))render(true);});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('overlay').hidden)closeDialog();else if(shown==='game')$('menuBtn').click();return;}if(e.key==='Enter'&&e.target.dataset.buy!==undefined){e.target.click();return;}if(paused||shown!=='game'||s.phase!=='shift'||e.repeat)return;let k=e.code;
- if(['Digit1','Digit2','Digit3'].includes(k)){e.preventDefault();action(['craft','upgrade','sell'][Number(k.at(-1))-1]);return;}
- if(!['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(k)||s.shift.job)return;e.preventDefault();let p={...s.shift.position};if(k==='KeyW'||k==='ArrowUp'){if(p.floor===0&&E.has(s.mask,1))p.floor=1;else if(p.floor<=1&&E.has(s.mask,2))p.floor=2;}if(k==='KeyS'||k==='ArrowDown')p.floor=p.floor===2&&E.has(s.mask,1)?1:0;if(k==='KeyA'||k==='ArrowLeft')p.x=Math.max(8,p.x-12);if(k==='KeyD'||k==='ArrowRight')p.x=Math.min(94,p.x+12);if(E.move(s,p))render(true);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){if(!$('overlay').hidden)closeDialog();else if(shown==='game')$('menuBtn').click();return;}
+ if(e.key==='Enter'&&e.target.dataset?.buy!==undefined)e.target.click();
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden){save();if(shown==='game'&&s.phase==='shift'&&$('overlay').hidden)$('menuBtn').click();}});
-function frame(t){let dt=Math.min(.25,(t-last)/1000);last=t;if(!paused&&shown==='game'&&s?.phase==='shift'){let res=E.tick(s,dt);if(res?.ended){viewTree=true;save();$('panel').scrollTop=0;render(true);}else if(res?.completed){if(res.completed.k!=='move')notify(res.completed.label+' · '+sign(res.completed.delta)+' мон.');else notice='';save();render(true);}else render();if(t-saveAt>1000){saveAt=t;save();}}requestAnimationFrame(frame);}
+function frame(t){now=t;let dt=Math.min(.25,(t-last)/1000);last=t;if(!paused&&shown==='game'&&s?.phase==='shift'){let res=E.tick(s,dt);if(res?.ended){viewTree=true;save();$('panel').scrollTop=0;render(true);}else if(res?.completed){if(res.completed.k!=='move')notify(res.completed.label+' · '+sign(res.completed.delta)+' мон.');else notice='';save();render(true);}else render();if(t-saveAt>1000){saveAt=t;save();}}else if(!paused&&shown==='game'&&s)world();requestAnimationFrame(frame);}
 openHome();requestAnimationFrame(frame);
 })();

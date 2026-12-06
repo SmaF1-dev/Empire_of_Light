@@ -4,7 +4,10 @@ assert.equal(s.phase,'break');
 assert.equal(E.tick(s,100),null);
 assert.equal(s.cash,30);
 assert.equal(E.start(s),true);
-E.tick(s,65);
+assert.equal(s.shift.left,120);
+E.tick(s,119);
+assert.equal(s.phase,'shift');
+E.tick(s,1);
 assert.equal(s.history[0].profit,0);
 assert.equal(s.history[0].soldN,0);
 assert.equal(s.history[0].events.length,0);
@@ -43,6 +46,31 @@ function complete(state,k){
  E.tick(state,state.shift.job.duration);
 }
 
+for(let day=0;day<E.N;day++){
+ const market=E.config(day,255);
+ if(day<5){
+  assert.equal(market.dimDemand,0);
+  assert.equal(market.dimPrice,0);
+ }else{
+  assert.ok(market.dimDemand>0);
+  assert.ok(market.dimPrice>market.price+market.dimCost);
+ }
+}
+const oldDistrict=E.fresh();oldDistrict.day=2;oldDistrict.mask=3;
+E.start(oldDistrict);
+Object.assign(oldDistrict.shift.c,{dimDemand:1,dimPrice:2});
+oldDistrict.shift.normal=1;
+const district=E.normalize(structuredClone(oldDistrict));
+assert.equal(district.shift.c.dimDemand,0);
+assert.equal(district.shift.c.dimPrice,0);
+assert.match(E.unavailable(district,'upgrade'),/нет спроса/);
+oldDistrict.shift.dim=1;
+E.normalize(oldDistrict);
+complete(oldDistrict,'sell');
+assert.equal(oldDistrict.shift.soldD,1);
+assert.equal(oldDistrict.shift.revenue,11);
+assert.equal(E.begin(oldDistrict,'upgrade'),false);
+
 // Shift 4 with seven pressed lamps and only one unit of electricity left.
 const legacy=E.fresh();legacy.day=3;legacy.mask=1;legacy.cash=200;
 E.start(legacy);
@@ -52,10 +80,15 @@ assert.equal(h.energy,1);
 assert.equal(h.normal,7);
 assert.equal(h.parts,4);
 const target=h.plan.target;
+h.left-=E.T-65;
+h.c.seconds=65;
 delete h.stamina;
 for(const key of ['manualTime','manualCost','manualStamina','baseStamina','dimStamina','sellStamina','staminaMax','restTime','restGain','press'])delete h.c[key];
+h.c.staminaMax=80;
 const resumed=E.normalize(JSON.parse(JSON.stringify(legacy)));
 assert.equal(resumed.shift.plan.target,target);
+assert.equal(resumed.shift.c.seconds,65);
+assert.equal(resumed.shift.left,h.left);
 assert.deepEqual(resumed.shift.position,{floor:1,x:43});
 assert.equal(E.begin(resumed,'craft'),false);
 assert.match(E.unavailable(resumed,'craft'),/осталось 1/);
@@ -69,21 +102,52 @@ assert.equal(resumed.shift.soldN,9);
 
 const tired=E.fresh();E.start(tired);
 tired.shift.energy=0;
-tired.shift.stamina=7;
+tired.shift.stamina=5;
 assert.equal(E.begin(tired,'craft'),false);
 assert.match(E.unavailable(tired,'craft'),/выносливости/);
 const beforeRest=tired.shift.left;
 complete(tired,'rest');
-assert.equal(tired.shift.stamina,37);
+assert.equal(tired.shift.stamina,35);
 assert.ok(tired.shift.left<beforeRest-4);
 assert.equal(tired.cash,30);
 complete(tired,'craft');
 assert.equal(tired.shift.energy,0);
-assert.equal(tired.shift.stamina,29);
-tired.shift.stamina=75;
+assert.equal(tired.shift.stamina,27);
+tired.shift.stamina=32;
 complete(tired,'rest');
-assert.equal(tired.shift.stamina,80);
+assert.equal(tired.shift.stamina,36);
 assert.equal(E.begin(tired,'rest'),false);
+
+const first=E.fresh();E.start(first);
+for(let i=0;i<4;i++)complete(first,'craft');
+assert.match(E.unavailable(first,'craft'),/выносливости/);
+complete(first,'sell');
+assert.ok(E.profit(first.shift)<first.shift.plan.target);
+complete(first,'rest');
+for(let i=0;i<2;i++)complete(first,'craft');
+complete(first,'sell');
+assert.ok(E.profit(first.shift)>=first.shift.plan.target);
+
+const power=E.fresh();power.mask=1;power.cash=30;E.start(power);
+assert.equal(E.begin(power,'recharge'),false);
+power.shift.energy=0;
+const lowCash=structuredClone(power);lowCash.cash=7;
+assert.equal(E.begin(lowCash,'recharge'),false);
+assert.equal(E.begin(power,'recharge'),true);
+assert.equal(E.begin(power,'recharge'),false);
+E.tick(power,2);
+assert.equal(power.shift.energy,0);
+assert.equal(power.cash,30);
+const powerResumed=E.normalize(structuredClone(power));
+E.tick(powerResumed,1);
+assert.equal(powerResumed.shift.energy,8);
+assert.equal(powerResumed.shift.spent,8);
+assert.equal(powerResumed.cash,22);
+assert.equal(powerResumed.shift.events.at(-1).time,3);
+complete(powerResumed,'recharge');
+assert.equal(powerResumed.shift.energy,15);
+assert.equal(powerResumed.shift.spent,15);
+assert.equal(E.profit(powerResumed.shift),-15);
 
 const trainee=E.fresh();trainee.day=20;trainee.cash=1000;
 assert.equal(E.purchase(trainee,128),false);
@@ -91,29 +155,36 @@ assert.equal(E.purchase(trainee,64),true);
 assert.equal(trainee.cash,965);
 assert.equal(E.purchase(trainee,128),false);
 E.start(trainee);
-assert.equal(trainee.shift.stamina,105);
+assert.equal(trainee.shift.stamina,61);
 E.finish(trainee);E.next(trainee);
 assert.equal(E.purchase(trainee,128),true);
 E.start(trainee);
-assert.equal(trainee.shift.stamina,130);
-assert.ok(E.plan(20,64).profit>E.plan(20,0).profit);
+assert.equal(trainee.shift.stamina,86);
+assert.ok(E.plan(19,95).profit>E.plan(19,31).profit);
 
-let ideal=E.fresh(),played=0;
+let ideal=E.fresh(),played=0,rests=0,recharges=0;
+function work(k){
+ const h=ideal.shift,r=E.recipe(h.c,k);
+ if(h.stamina<r.stamina){complete(ideal,'rest');rests++;}
+ if(h.energy<r.energy){complete(ideal,'recharge');recharges++;}
+ complete(ideal,k);
+}
 for(let d=0;d<E.N;d++){
  const opt=E.decisions(d,ideal.mask,ideal.cash)[0];assert.ok(E.start(ideal,opt.id));
  const h=ideal.shift,p=h.plan;
- for(let i=0;i<p.manual;i++)complete(ideal,h.c.press?'manual':'craft');
- for(let i=0;i<p.press;i++)complete(ideal,'craft');
- for(let i=0;i<p.y;i++)complete(ideal,'upgrade');
- complete(ideal,'sell');
+ for(let i=0;i<p.manual;i++)work(h.c.press?'manual':'craft');
+ for(let i=0;i<p.press;i++)work('craft');
+ for(let i=0;i<p.y;i++)work('upgrade');
+ work('sell');
  assert.equal(h.soldN,p.x);
  assert.equal(h.soldD,p.y);
  assert.equal(E.profit(h),p.profit);
  if(ideal.phase==='shift')E.finish(ideal);
- played+=65-h.left;
+ played+=E.T-h.left;
  assert.ok(ideal.cash>=0);E.next(ideal);
 }
 assert.equal(ideal.phase,'end');assert.equal(ideal.history.length,30);assert.ok(ideal.cash>=2850);assert.ok(ideal.met>=21);
+assert.ok(rests>0&&recharges>0);
 let cash=30;for(let d=0;d<E.N;d++){let p=E.plan(d,0);cash+=E.settle(p.profit,p.target,E.config(d,0).tax).net;}
 assert.ok(cash<2850);
-console.log('Tests passed. Optimal test campaign:',ideal.cash,'coins,',ideal.met,'plans,',ideal.totalSold,'sold,',Math.round(played/60),'minutes of actions. No upgrades:',cash,'coins.');
+console.log('Campaign:',ideal.cash,'coins,',ideal.met,'plans,',ideal.totalSold,'sold,',rests,'rests,',recharges,'power purchases,',Math.round(played/60),'minutes of actions. No upgrades:',cash,'coins.');

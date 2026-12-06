@@ -2,7 +2,7 @@
 'use strict';
 const E=Engine,$=id=>document.getElementById(id),KEY='svetovoy-v3-save',GOAL=2850,NEED=21;
 let s=null,shown='home',choice=0,tutorial=false,paused=false,last=performance.now(),now=0,saveAt=0,investmentView='',viewTree=false,marketKey='',statusKey='',stockKey='',lastPanel='',notice='',labelsKey='',stationsKey='',facing=1,actionKey='';
-const names={craft:'Сборка',manual:'Ручная сборка',rest:'Отдых',upgrade:'Установка диммера',sell:'Продажа',move:'Ходьба'};
+const names={craft:'Сборка',manual:'Ручная сборка',rest:'Отдых',upgrade:'Установка диммера',sell:'Продажа',recharge:'Покупка электричества',move:'Ходьба'};
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('ru-RU'):'нет';
 const sign=n=>(n>0?'+':'')+fmt(n);
 const time=n=>{let a=Math.max(0,Math.ceil(n));return String(Math.floor(a/60)).padStart(2,'0')+':'+String(a%60).padStart(2,'0')};
@@ -19,8 +19,15 @@ function dialog(html){paused=true;$('overlay').hidden=false;$('dialog').innerHTM
 function closeDialog(){$('overlay').hidden=true;paused=shown==='home';last=performance.now();}
 function meter(v,max,cl=''){return '<div class="meter '+cl+'"><i style="width:'+Math.max(0,Math.min(100,max?v/max*100:0))+'%"></i></div>';}
 function row(label,value,cl=''){return '<div class="row"><span>'+label+'</span><b class="'+cl+'">'+value+'</b></div>';}
-function resourceMeter(label,value,max,color){
- return '<div class="resource">'+row(label,value+' / '+max)+meter(value,max,color)+'</div>';
+function resourceMeter(label,value,max,color,control=''){
+ return '<div class="resource">'+row(label,value+' / '+max)+meter(value,max,color)+control+'</div>';
+}
+function electricityControl(h){
+ const {c,energy}=h;
+ if(!c.press&&!(c.dim&&c.dimDemand))return '';
+ const {gain,cost,time}=E.recipe(c,'recharge',energy),reason=E.unavailable(s,'recharge');
+ const label=gain?'Купить '+gain+' ед. за '+cost+' мон. · '+time+' с':'Купить электричество';
+ return '<button class="resource-buy" data-action="recharge" '+(reason?'disabled title="'+reason+'"':'')+'>'+label+'</button>';
 }
 function order(type,title,sub,count){return '<div class="order"><img src="'+asset(type)+'" alt=""><div class="details"><b>'+title+'</b><small>'+sub+'</small></div><strong>'+count+'</strong></div>';}
 function act(k,title,sub,art){
@@ -75,14 +82,14 @@ function world(){
   stations.push(['craft',c.press?'Пресс':'Верстак',c.press?43:57,c.press?42:79]);
   if(c.press)stations.push(['manual','Верстак',57,79]);
   stations.push(['rest','Отдых',32,79]);
-  if(c.dim)stations.push(['upgrade','Диммеры',66,15]);
+  if(c.dim&&c.dimDemand)stations.push(['upgrade','Диммеры',66,15]);
   stations.push(['sell','Сбыт',88,79]);
  }else if(s.phase==='break'){stations.push(['shop','Доска улучшений',70,79]);stations.push(['gym','Спортзал',32,79]);}
  const markup=stations.map(([k,title,x,y])=>'<button class="station '+(h?.job?.k===k?'active':'')+'" data-action="'+k+'" style="left:'+x+'%;top:'+y+'%" '+(live&&!E.available(s,k)?'disabled title="'+E.unavailable(s,k)+'"':'')+'>'+title+'</button>').join('');
  if(stationsKey!==markup){stationsKey=markup;$('stations').innerHTML=markup;}
  let j=live?h.job:null,pose=workerPose(pos,j),p=pose.position,walk=pose.moving;
  if(pose.direction)facing=pose.direction;
- const worker=$('worker'),frameIndex=walk?(pose.climbing?10+Math.floor(j.elapsed*7)%4:2+Math.floor(j.elapsed*8)%5):j&&j.k!=='move'&&j.k!=='rest'?14+Math.floor(j.elapsed*4)%2:Math.floor(now/100)%40===39?1:0;
+ const worker=$('worker'),frameIndex=walk?(pose.climbing?10+Math.floor(j.elapsed*7)%4:2+Math.floor(j.elapsed*8)%5):j&&['craft','manual','upgrade','sell'].includes(j.k)?14+Math.floor(j.elapsed*4)%2:Math.floor(now/100)%40===39?1:0;
  worker.style.left=p.x+'%';worker.style.bottom=floorBottom(p.floor)+'%';
  worker.style.setProperty('--facing',String(facing));worker.style.backgroundPosition=(frameIndex/15*100)+'% 0';
  if(j&&j.k!=='move'){$('workBubble').hidden=false;$('workBubble').style.left=p.x+'%';$('workBubble').style.top=(78-floorBottom(p.floor))+'%';$('workBubble').textContent=walk?'Перехожу к участку':names[j.k]+' · '+Math.ceil(j.duration-j.elapsed)+' с';}else $('workBubble').hidden=true;
@@ -99,8 +106,8 @@ function world(){
 function breakPanel(){
  const m=s.mask|choice,c=E.config(s.day,m),p=E.plan(s.day,m),base=E.plan(s.day,s.mask),tax=c.tax,gym=investmentView==='gym';
  const selected=E.UP.find(u=>u.id===choice);
- let html='<h2>Перед сменой</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('План прибыли',fmt(p.target),'gold')+row('Налог и расходы',fmt(tax))+row('Выносливость на смену',c.staminaMax+' ед.')+row('Время смены','1 мин 05 с')+row('Цель контракта',fmt(GOAL),'green')+row('Выполнено планов',s.met+' / '+NEED)+'</div>';
- html+='<div class="section"><h3>Заказы на сегодня</h3>'+order('lamp','Обычная лампа','Цена '+c.price+' · себестоимость '+c.baseCost,c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','Лампа с диммером','Цена '+c.dimPrice+(c.dim?' · себестоимость '+(c.baseCost+c.dimCost):' · нужен участок'),c.dimDemand):'')+'</div>';
+ let html='<h2>Перед сменой</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('План прибыли',fmt(p.target),'gold')+row('Налог и расходы',fmt(tax))+row('Выносливость на смену',c.staminaMax+' ед.')+row('Время смены',time(c.seconds))+row('Цель контракта',fmt(GOAL),'green')+row('Выполнено планов',s.met+' / '+NEED)+'</div>';
+ html+='<div class="section"><h3>Спрос на сегодня</h3>'+order('lamp','Обычная лампа','Цена '+c.price+' · себестоимость '+c.baseCost,c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','Лампа с диммером','Цена '+c.dimPrice+(c.dim?' · себестоимость '+(c.baseCost+c.dimCost):' · нужен участок'),c.dimDemand):'')+'</div>';
  html+='<div class="break-options"><button class="buttonwide" data-action="shop" aria-expanded="'+(investmentView==='shop')+'">Доска улучшений</button><button class="buttonwide" data-action="gym" aria-expanded="'+gym+'">Спортзал</button></div>';
  if(investmentView){
  if(gym)html+='<p class="note">За перерыв можно пройти одну тренировку или купить оборудование. В начале каждой смены запас выносливости полный.</p>';
@@ -119,12 +126,12 @@ function breakPanel(){
  html+='<div class="sticky-bottom">'+(selected?'<button class="primary buttonwide" data-action="purchase">'+(gym?'Тренироваться за ':'Купить за ')+fmt(selected.price)+' мон.</button>':'<button class="primary buttonwide" data-action="start">Начать смену</button>')+'</div>';return html;
 }
 function shiftPanel(){
- let h=s.shift,c=h.c,p=E.profit(h),left=h.left,j=h.job,live=j?Math.min(100,j.elapsed/j.duration*100):0;
- let html='<h2>Рабочая смена</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('Прибыль / план',fmt(p)+' / '+fmt(h.plan.target),p>=h.plan.target?'green':p<0?'red':'gold')+meter(p,h.plan.target,p<0?'danger':'')+row('Выручка',fmt(h.revenue))+row('Материалы',fmt(h.spent))+'</div>';
- html+='<div class="section resource-panel">'+resourceMeter('Детали',h.parts,c.parts,'parts-bar')+resourceMeter('Электроэнергия',h.energy,c.energy,'goldbar')+resourceMeter('Выносливость',h.stamina,c.staminaMax,'stamina-bar')+row('Готовые на складе',h.normal+' обыч. / '+h.dim+' дим.')+'</div>';
- html+='<div class="actions">'+act('craft',c.press?'Собрать на прессе':'Собрать вручную',recipeText('craft'),c.press?'press':'lamp')+(c.press?act('manual','Собрать вручную',recipeText('manual'),'lamp'):'')+act('upgrade','Установить диммер',c.dim?recipeText('upgrade'):'Нужен этаж электроники','dimmer')+act('sell','Продать готовые','Все доступные заказы · '+c.sellTime+' с · '+c.sellStamina+' вын.','lamp')+act('rest','Передохнуть','+'+c.restGain+' выносливости · '+c.restTime+' с + путь до места отдыха','gym')+'</div>';
+ let h=s.shift,c=h.c,p=E.profit(h),j=h.job,live=j?Math.min(100,j.elapsed/j.duration*100):0;
+ let html='<h2>Рабочая смена</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('Прибыль / план',fmt(p)+' / '+fmt(h.plan.target),p>=h.plan.target?'green':p<0?'red':'gold')+meter(p,h.plan.target,p<0?'danger':'')+row('Выручка',fmt(h.revenue))+row('Расходы смены',fmt(h.spent))+'</div>';
+ html+='<div class="section resource-panel">'+resourceMeter('Детали',h.parts,c.parts,'parts-bar')+resourceMeter('Электроэнергия',h.energy,c.energy,'goldbar',electricityControl(h))+resourceMeter('Выносливость',h.stamina,c.staminaMax,'stamina-bar')+row('Готовые на складе',h.normal+' обыч. / '+h.dim+' дим.')+'</div>';
+ html+='<div class="actions">'+act('craft',c.press?'Собрать на прессе':'Собрать вручную',recipeText('craft'),c.press?'press':'lamp')+(c.press?act('manual','Собрать вручную',recipeText('manual'),'lamp'):'')+(c.dimDemand?act('upgrade','Установить диммер',c.dim?recipeText('upgrade'):'Нужен этаж электроники','dimmer'):'')+act('sell','Продать готовые','Все доступные заказы · '+c.sellTime+' с · '+c.sellStamina+' вын.','lamp')+act('rest','Передохнуть','+'+c.restGain+' выносливости · '+c.restTime+' с + путь до места отдыха','gym')+'</div>';
  html+='<div class="section" id="jobBox" '+(!j?'hidden':'')+'>'+row(j?names[j.k]:'Работа','<span id="jobPercent">'+Math.round(live)+'%</span>')+'<div class="meter goldbar"><i id="jobMeter" style="width:'+live+'%"></i></div></div>';
- html+='<div class="section"><h3>Заказы покупателей</h3><p class="note">Выполнение смены зависит от прибыли. Здесь видно, сколько ламп ещё готовы купить.</p>'+order('lamp','Обычная','Цена '+c.price+' · осталось '+Math.max(0,c.normalDemand-h.soldN),h.soldN+' / '+c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','С диммером','Цена '+c.dimPrice+(c.dim?' · осталось '+(c.dimDemand-h.soldD):' · участок закрыт'),h.soldD+' / '+c.dimDemand):'')+'</div>';
+ html+='<div class="section"><h3>Спрос покупателей</h3><p class="note">Выполнение смены зависит от прибыли. Здесь видно, сколько ламп ещё готовы купить.</p>'+order('lamp','Обычная','Цена '+c.price+' · осталось '+Math.max(0,c.normalDemand-h.soldN),h.soldN+' / '+c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','С диммером','Цена '+c.dimPrice+(c.dim?' · осталось '+(c.dimDemand-h.soldD):' · участок закрыт'),h.soldD+' / '+c.dimDemand):'')+'</div>';
  html+='<button class="buttonwide" data-action="finish">Завершить смену</button>';return html;
 }
 function investNode(r){let a=r.investment;if(!a)return '';let diff=a.best-a.chosen;return '<div class="node '+(diff>0?'warn':'')+'"><b>'+upName(a.id)+'</b>'+(diff>0?'<div class="branch">В этой точке выгоднее: '+upName(a.bestId)+'. Потенциальный итог контракта выше на '+fmt(diff)+' мон. при лучшем дальнейшем выпуске.</div>':'<div class="note">Решение не уступает другим доступным вариантам в расчёте.</div>')+'</div>';}
@@ -142,7 +149,7 @@ function reportPanel(){
  let h='<h2>Итоги смены</h2>'+tip()+'<div class="section"><b class="'+(met?'green':'red')+'">'+(met?'План выполнен':'План не выполнен')+'</b>'+meter(r.profit,r.target)+row('Прибыль / план',fmt(r.profit)+' / '+fmt(r.target))+'</div><div class="section report-list"><div><span>Продано обычных</span><b>'+r.soldN+'</b></div><div><span>Продано с диммером</span><b>'+r.soldD+'</b></div><div><span>Прибыль от продаж</span><b class="'+(r.profit>=0?'green':'red')+'">'+sign(r.profit)+'</b></div><div><span>'+(r.bonus>=0?'Премия':'Штраф')+'</span><b class="'+(r.bonus>=0?'green':'red')+'">'+sign(r.bonus)+'</b></div><div><span>Налог и обслуживание</span><b class="red">-'+fmt(r.tax)+'</b></div><div><span>Касса</span><b class="gold total">'+fmt(r.cash)+'</b></div></div>';
  h+='<button class="primary buttonwide" data-action="next">'+(s.cash<0||s.day===E.N-1?'Итог контракта':'Перерыв между сменами')+'</button>';
  h+='<button class="buttonwide" data-action="tree">'+(viewTree?'Скрыть дерево решений':'Дерево решений')+'</button>';
- if(viewTree)h+='<p class="note">Фактическая ветка и оценка альтернатив. Прогноз учитывает доступные ресурсы, но не все перемещения рабочего.</p>'+tree(r);
+ if(viewTree)h+='<p class="note">Прогноз сравнивает выпуск партиями. В расчёт входят переходы, отдых и покупка электричества.</p>'+tree(r);
  return h;
 }
 function endPanel(){let win=s.cash>=GOAL&&s.met>=NEED&&s.day===E.N-1;
@@ -150,7 +157,7 @@ function endPanel(){let win=s.cash>=GOAL&&s.met>=NEED&&s.day===E.N-1;
 }
 function render(force=false){
  if(!s||shown!=='game')return;status();world();
- if(s.phase==='shift'){let signature=['craft','manual','upgrade','sell','rest'].map(k=>E.unavailable(s,k)).join('|');if(signature!==actionKey){force=true;actionKey=signature;}}
+ if(s.phase==='shift'){let signature=E.workActions.map(k=>E.unavailable(s,k)).join('|');if(signature!==actionKey){force=true;actionKey=signature;}}
  if(s.phase==='shift'&&!force){let j=s.shift.job;if(j&&$('jobMeter')){let pct=Math.min(100,j.elapsed/j.duration*100);$('jobMeter').style.width=pct+'%';$('jobPercent').textContent=Math.round(pct)+'%';}return;}
  let html=s.phase==='break'?breakPanel():s.phase==='shift'?shiftPanel():s.phase==='report'?reportPanel():endPanel();
  if(html!==lastPanel||force){let old=$('panel').scrollTop;$('panel').innerHTML=html;$('panel').scrollTop=old;lastPanel=html;}
@@ -165,7 +172,7 @@ function action(k){
  }
  if(k==='purchase'&&s.phase==='break'&&choice){if(E.purchase(s,choice)){notice=investmentView==='gym'?'Тренировка завершена. Максимум выносливости вырос.':'Оборудование установлено.';choice=0;save();render(true);}return;}
  if(k==='start'&&s.phase==='break'){if(E.start(s,0)){choice=0;investmentView='';notice='';save();$('panel').scrollTop=0;render(true);}return;}
- if(['craft','manual','upgrade','sell','rest'].includes(k)){if(s.phase!=='shift')return;if(E.begin(s,k)){save();render(true);}else notify(E.unavailable(s,k)||'Действие недоступно.');return;}
+ if(E.workActions.includes(k)){if(s.phase!=='shift')return;if(E.begin(s,k)){save();render(true);}else notify(E.unavailable(s,k)||'Действие недоступно.');return;}
  if(k==='finish'&&s.phase==='shift'){let p=E.profit(s.shift);dialog('<h2>Закончить работу?</h2><p>Прибыль сейчас: '+fmt(p)+' из '+fmt(s.shift.plan.target)+'. Непроданные лампы не принесут денег. Незавершённая операция будет отменена.</p><div class="actions"><button data-dialog="cancel">Вернуться</button><button class="primary" data-dialog="finish">Завершить</button></div>');return;}
  if(k==='tree'){viewTree=!viewTree;render(true);return;}
  if(k==='next'){E.next(s);choice=0;viewTree=false;investmentView=s.day===1?'shop':'';save();$('panel').scrollTop=0;render(true);return;}

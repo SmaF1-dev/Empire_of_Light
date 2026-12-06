@@ -17,12 +17,15 @@ node('scene').click({target:{closest:()=>null},clientX:800,clientY:650});
 assert.notEqual(worker.style.backgroundPosition,idleFrame,'walk sprite is different from idle');
 let firstWalk=worker.style.backgroundPosition;step(.25);assert.notEqual(worker.style.backgroundPosition,firstWalk,'walk frame advances');
 step(2);assert.equal(worker.style.left,'80%');
-for(let i=0;i<5;i++){act('craft');step(6);}
+for(let i=0;i<4;i++){act('craft');step(6);}
+assert.match(node('panel').innerHTML,/Не хватает выносливости/);
+act('rest');step(6);
+act('craft');step(6);
 assert.equal(stored().shift.normal,5);assert.match(node('stockVisual').innerHTML,/×5/);assert.equal((node('stockVisual').innerHTML.match(/<img/g)||[]).length,1);
 act('sell');step(6);assert.equal(stored().shift.soldN,5);assert.equal(node('stockVisual').innerHTML,'');
-step(70);assert.equal(stored().phase,'report');assert.match(node('panel').innerHTML,/Итоги смены/);assert.match(node('panel').innerHTML,/Продано: 5 обычных/);
+step(120);assert.equal(stored().phase,'report');assert.match(node('panel').innerHTML,/Итоги смены/);assert.match(node('panel').innerHTML,/Продано: 5 обычных/);
 act('next');assert.equal(stored().phase,'break');step(70);assert.equal(stored().phase,'break');
-act('start');step(70);assert.equal(stored().history[1].profit,0);assert.match(node('panel').innerHTML,/Ни одной производственной операции/);
+act('start');step(120);assert.equal(stored().history[1].profit,0);assert.match(node('panel').innerHTML,/Ни одной производственной операции/);
 console.log('UI event flow passed');
 // Mixed stock and stairs: load a legitimate later campaign state.
 const late=ctx.Engine.fresh();late.day=12;late.mask=3;late.cash=1000;ctx.Engine.start(late,0);
@@ -56,18 +59,24 @@ function checkResourceMeters(expected){
  assert.deepEqual(bars.map(([,label,value,max])=>[label,Number(value),Number(max)]),expected);
  for(const [,label,value,max,fill] of bars)assert.equal(Number(fill),Number(value)/Number(max)*100,label);
 }
-checkResourceMeters([['Детали',4,11],['Электроэнергия',1,15],['Выносливость',80,80]]);
+assert.match(node('panel').innerHTML,/Купить 8 ед. за 8 мон/);
+checkResourceMeters([['Детали',4,11],['Электроэнергия',1,15],['Выносливость',36,36]]);
 act('manual');step(10);
 assert.equal(stored().shift.normal,8);
-assert.equal(stored().shift.stamina,72);
-checkResourceMeters([['Детали',3,11],['Электроэнергия',1,15],['Выносливость',72,80]]);
+assert.equal(stored().shift.stamina,28);
+checkResourceMeters([['Детали',3,11],['Электроэнергия',1,15],['Выносливость',28,36]]);
 act('rest');step(6);
-assert.equal(stored().shift.stamina,80);
-checkResourceMeters([['Детали',3,11],['Электроэнергия',1,15],['Выносливость',80,80]]);
+assert.equal(stored().shift.stamina,36);
+checkResourceMeters([['Детали',3,11],['Электроэнергия',1,15],['Выносливость',36,36]]);
 act('manual');step(6);
 act('sell');step(5);
 assert.equal(stored().shift.energy,1);
 assert.equal(stored().shift.soldN,9);
+const beforePurchase=stored().cash;
+act('recharge');step(3);
+assert.equal(stored().shift.energy,9);
+assert.equal(stored().cash,beforePurchase-8);
+assert.match(node('panel').innerHTML,/Купить 6 ед. за 6 мон/);
 
 const training=ctx.Engine.fresh();training.cash=200;
 saved.set('svetovoy-v3-save',JSON.stringify({s:training,tutorial:false}));
@@ -80,7 +89,7 @@ buy(64);
 assert.match(node('panel').innerHTML,/Тренироваться за 35 мон/);
 act('purchase');
 assert.equal(stored().cash,165);
-assert.match(node('panel').innerHTML,/105 ед/);
+assert.match(node('panel').innerHTML,/61 ед/);
 act('start');
-assert.equal(stored().shift.stamina,105);
+assert.equal(stored().shift.stamina,61);
 console.log('Low electricity, rest and gym flows passed');

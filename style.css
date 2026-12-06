@@ -13,5 +13,6 @@
 .resource-panel{display:grid;gap:10px;font-variant-numeric:tabular-nums}
 .resource .meter{margin-top:4px}
 .resource .meter>i{transition:none}
+.resource-buy{width:100%;min-height:32px;margin-top:6px;padding:4px 8px;font-size:12px}
 .meter.parts-bar>i{background:#7aca97}
 .meter.stamina-bar>i{background:#4ca8b0}

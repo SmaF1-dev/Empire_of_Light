@@ -51,11 +51,19 @@ assert.match(node('panel').innerHTML,/data-action="craft" disabled/);
 assert.match(node('panel').innerHTML,/Электричество: нужно 2, осталось 1/);
 assert.doesNotMatch(node('panel').innerHTML,/data-action="manual" disabled/);
 assert.match(node('stations').innerHTML,/data-action="manual"[^>]*>Верстак/);
+function checkResourceMeters(expected){
+ const bars=[...node('panel').innerHTML.matchAll(/<div class="resource"><div class="row"><span>([^<]+)<\/span><b class="">(\d+) \/ (\d+)<\/b><\/div><div class="meter [^"]+"><i style="width:([\d.]+)%"/g)];
+ assert.deepEqual(bars.map(([,label,value,max])=>[label,Number(value),Number(max)]),expected);
+ for(const [,label,value,max,fill] of bars)assert.equal(Number(fill),Number(value)/Number(max)*100,label);
+}
+checkResourceMeters([['Детали',4,11],['Электроэнергия',1,15],['Выносливость',80,80]]);
 act('manual');step(10);
 assert.equal(stored().shift.normal,8);
 assert.equal(stored().shift.stamina,72);
+checkResourceMeters([['Детали',3,11],['Электроэнергия',1,15],['Выносливость',72,80]]);
 act('rest');step(6);
 assert.equal(stored().shift.stamina,80);
+checkResourceMeters([['Детали',3,11],['Электроэнергия',1,15],['Выносливость',80,80]]);
 act('manual');step(6);
 act('sell');step(5);
 assert.equal(stored().shift.energy,1);

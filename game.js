@@ -19,6 +19,9 @@ function dialog(html){paused=true;$('overlay').hidden=false;$('dialog').innerHTM
 function closeDialog(){$('overlay').hidden=true;paused=shown==='home';last=performance.now();}
 function meter(v,max,cl=''){return '<div class="meter '+cl+'"><i style="width:'+Math.max(0,Math.min(100,max?v/max*100:0))+'%"></i></div>';}
 function row(label,value,cl=''){return '<div class="row"><span>'+label+'</span><b class="'+cl+'">'+value+'</b></div>';}
+function resourceMeter(label,value,max,color){
+ return '<div class="resource">'+row(label,value+' / '+max)+meter(value,max,color)+'</div>';
+}
 function order(type,title,sub,count){return '<div class="order"><img src="'+asset(type)+'" alt=""><div class="details"><b>'+title+'</b><small>'+sub+'</small></div><strong>'+count+'</strong></div>';}
 function act(k,title,sub,art){
  const reason=E.unavailable(s,k);
@@ -118,7 +121,7 @@ function breakPanel(){
 function shiftPanel(){
  let h=s.shift,c=h.c,p=E.profit(h),left=h.left,j=h.job,live=j?Math.min(100,j.elapsed/j.duration*100):0;
  let html='<h2>Рабочая смена</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('Прибыль / план',fmt(p)+' / '+fmt(h.plan.target),p>=h.plan.target?'green':p<0?'red':'gold')+meter(p,h.plan.target,p<0?'danger':'')+row('Выручка',fmt(h.revenue))+row('Материалы',fmt(h.spent))+'</div>';
- html+='<div class="section">'+row('Детали',h.parts+' / '+c.parts)+meter(h.parts,c.parts)+row('Электроэнергия',h.energy+' / '+c.energy)+meter(h.energy,c.energy,'goldbar')+row('Выносливость',h.stamina+' / '+c.staminaMax)+meter(h.stamina,c.staminaMax,'stamina-bar')+row('Готовые на складе',h.normal+' обыч. / '+h.dim+' дим.')+'</div>';
+ html+='<div class="section resource-panel">'+resourceMeter('Детали',h.parts,c.parts,'parts-bar')+resourceMeter('Электроэнергия',h.energy,c.energy,'goldbar')+resourceMeter('Выносливость',h.stamina,c.staminaMax,'stamina-bar')+row('Готовые на складе',h.normal+' обыч. / '+h.dim+' дим.')+'</div>';
  html+='<div class="actions">'+act('craft',c.press?'Собрать на прессе':'Собрать вручную',recipeText('craft'),c.press?'press':'lamp')+(c.press?act('manual','Собрать вручную',recipeText('manual'),'lamp'):'')+act('upgrade','Установить диммер',c.dim?recipeText('upgrade'):'Нужен этаж электроники','dimmer')+act('sell','Продать готовые','Все доступные заказы · '+c.sellTime+' с · '+c.sellStamina+' вын.','lamp')+act('rest','Передохнуть','+'+c.restGain+' выносливости · '+c.restTime+' с + путь до места отдыха','gym')+'</div>';
  html+='<div class="section" id="jobBox" '+(!j?'hidden':'')+'>'+row(j?names[j.k]:'Работа','<span id="jobPercent">'+Math.round(live)+'%</span>')+'<div class="meter goldbar"><i id="jobMeter" style="width:'+live+'%"></i></div></div>';
  html+='<div class="section"><h3>Заказы покупателей</h3><p class="note">Выполнение смены зависит от прибыли. Здесь видно, сколько ламп ещё готовы купить.</p>'+order('lamp','Обычная','Цена '+c.price+' · осталось '+Math.max(0,c.normalDemand-h.soldN),h.soldN+' / '+c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','С диммером','Цена '+c.dimPrice+(c.dim?' · осталось '+(c.dimDemand-h.soldD):' · участок закрыт'),h.soldD+' / '+c.dimDemand):'')+'</div>';

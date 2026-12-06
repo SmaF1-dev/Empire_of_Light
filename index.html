@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101926"><title>Световой цех</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="app">
+<header class="top"><div class="brand">Световой цех</div><div id="status"></div><button id="menuBtn" class="small" hidden>Меню</button></header>
+<main id="home" class="home">
+<div class="home-scene"><img src="assets/workshop.webp" alt="Мастерская"><img class="home-worker" src="assets/worker.png" alt=""></div>
+<section class="home-menu frame"><div class="label">Собственное производство</div><h1>Световой цех</h1><p>От первой лампы до международной сети. Управляй мастерской, выполняй заказы и развивай производство.</p><button class="primary" id="newBtn">Новая игра</button><button id="continueBtn" hidden>Продолжить</button><button id="tutorialBtn">Как играть</button><small>30 смен • 6 рынков</small></section>
+</main>
+<main id="game" hidden>
+<div class="layout">
+<section class="world-area">
+<div id="scene" class="scene" aria-label="Цех. Нажмите на рабочий участок для перемещения и выполнения действия.">
+<img class="background" src="assets/workshop.webp" alt="">
+<img id="electronicArt" class="floor-art electronics" src="assets/electronics.webp" alt="" hidden>
+<img id="machineArt" class="floor-art machine" src="assets/machine.webp" alt="" hidden>
+<div id="floorLabels"></div><div id="stations"></div>
+<img id="worker" src="assets/worker.png" alt="Рабочий">
+<div id="workBubble" hidden></div>
+<div id="stockVisual" aria-hidden="true"></div>
+</div>
+<div class="world-footer"><div id="hint" role="status"></div><div id="controls">W / S этаж · A / D ходьба · 1 / 2 / 3 работа</div></div>
+<div class="chapter"><div id="market"></div><div class="chapter-progress" id="chapterProgress"></div></div>
+</section>
+<aside class="panel frame" id="panel"></aside>
+</div>
+</main>
+<div id="overlay" class="overlay" hidden><section class="dialog frame" id="dialog" role="dialog" aria-modal="true"></section></div>
+</div>
+<script src="engine.js"></script><script src="game.js"></script>
+</body></html>

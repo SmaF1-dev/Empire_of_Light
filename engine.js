@@ -17,14 +17,15 @@ const markets=[
 ['Регион','Большие оптовые партии. Склад и логистика важны.',15,11,23,10,22,37,9],
 ['Мировой рынок','Конкуренты снижают цены. Выигрывает эффективный цех.',13,16,25,11,25,39,12]];
 const has=(m,b)=>!!(m&b);
+const CHOICE_SECONDS=3;
 const workActions=['craft','manual','upgrade','sell','rest','recharge'];
-function config(day,m){
+function shiftRules(day,m){
  const phase=Math.min(5,Math.floor(day/5)), a=markets[phase],v=day%5, jitter=[0,1,-1,2,-2][v];
  const bulletin=['Обычный рабочий день','Поставщик снизил цену деталей на 1 монету','Энергосеть ограничила выдачу на 4 единицы','Срочный заказ: обычные лампы дороже на 2 монеты','Проверка: дополнительные расходы 3 монеты'][v];
  const press=has(m,1),bench=has(m,4),manualTime=4.4-(bench?.9:0),manualCost=3-(v===1?1:0);
  const staminaMax=UP.reduce((total,u)=>total+(has(m,u.id)?u.stamina||0:0),36);
  const wholesale=has(m,32)?6:0,dimMarket=a[3]>0&&a[6]>0;
- return {phase,market:a[0],story:a[1],bulletin,seconds:T,
+ return {phase,market:a[0],story:a[1],bulletin,
   normalDemand:Math.max(1,a[2]+jitter+wholesale),
   dimDemand:dimMarket?Math.max(0,a[3]-jitter+wholesale):0,
   price:a[5]+(v===3?2:0),dimPrice:dimMarket?a[6]+(v===2?2:0):0,
@@ -35,6 +36,7 @@ function config(day,m){
   staminaMax,restTime:4,restGain:30,rechargeTime:3,rechargeAmount:8,rechargePrice:1,
   press,dimTime:3.5,dimCost:3,dimEnergy:2,sellTime:has(m,32)?1:2,dim:has(m,2)};
 }
+function config(day,mask){return {...shiftRules(day,mask),seconds:plan(day,mask).seconds};}
 // The origin is feasible, so slack variables form the initial basis.
 function simplex(rows,profit){
  const n=profit.length,m=rows.length,w=n+m+1;
@@ -56,7 +58,8 @@ function simplex(rows,profit){
 const cache=new Map();
 function plan(day,mask){
  const key=day+':'+mask;if(cache.has(key))return cache.get(key);
- const c=config(day,mask);
+ // Keep the production budget fixed, then add decision time to the chosen route.
+ const c={...shiftRules(day,mask),seconds:T};
  // The relaxation allows fractional rest and electricity purchases and omits walking.
  const rows=[
   [1,1,0,0,0,c.parts],
@@ -69,7 +72,8 @@ function plan(day,mask){
  const margins=[c.price-c.manualCost,c.price-c.baseCost,c.dimPrice-c.price-c.dimCost,0,-c.rechargePrice];
  const {profit:upper}=simplex(rows,margins);
  const best=projectBatch({phase:'shift',mask,cash:Infinity,shift:newShift(c,Infinity)});
- const result={...best,upper,target:Math.max(1,Math.min(Math.ceil(best.profit*.85),Math.ceil(upper*.72)))};
+ const seconds=Math.max(T,Math.ceil(routeSeconds(best)-1e-8));
+ const result={...best,seconds,upper,target:Math.max(1,Math.min(Math.ceil(best.profit*.85),Math.ceil(upper*.72)))};
  cache.set(key,result);return result;
 }
 function allowed(mask,cash){return UP.filter(u=>!(mask&u.id)&&(mask&u.need)===u.need&&cash>=u.price+20);}
@@ -77,13 +81,13 @@ function settle(profit,target,tax){let bonus=profit>=target?Math.floor((profit-t
 // Bellman recurrence implemented as a forward dominance DP: for a given day and mask a higher cash state dominates a lower one.
 function branch(day,mask,cash,choice){
  const u=UP.find(z=>z.id===choice);if(u){if(!allowed(mask,cash).includes(u))return null; mask|=u.id;cash-=u.price;}
- let p=plan(day,mask),c=config(day,mask);cash+=settle(p.profit,p.target,c.tax).net;
+ let p=plan(day,mask),c=shiftRules(day,mask);cash+=settle(p.profit,p.target,c.tax).net;
  if(cash<0)return null;
  let states=new Map([[mask,{cash,route:[choice]}]]);
  for(let d=day+1;d<N;d++){
   let next=new Map();
   for(const [m,s] of states)for(const a of [null,...allowed(m,s.cash)]){
-   let nm=m|(a?.id||0),bal=s.cash-(a?.price||0);let pl=plan(d,nm),co=config(d,nm);bal+=settle(pl.profit,pl.target,co.tax).net;
+   let nm=m|(a?.id||0),bal=s.cash-(a?.price||0);let pl=plan(d,nm),co=shiftRules(d,nm);bal+=settle(pl.profit,pl.target,co.tax).net;
    if(bal<0)continue;let old=next.get(nm);if(!old||bal>old.cash)next.set(nm,{cash:bal,route:s.route.concat(a?.id||0)});
   }
   states=next;
@@ -163,12 +167,19 @@ function effect(h,k){
  else if(k==='sell'){let n=Math.min(h.normal,c.normalDemand-h.soldN),d=Math.min(h.dim,c.dimDemand-h.soldD);h.normal-=n;h.dim-=d;h.soldN+=n;h.soldD+=d;delta=n*c.price+d*c.dimPrice;h.revenue+=delta;label='Продано: '+n+' обычных, '+d+' с диммером';}
  return {delta,label};
 }
-function copyShift(s){return {...s,shift:{...s.shift}};}
+function routeSeconds({workSeconds,walkSeconds,actions}){
+ return workSeconds+walkSeconds+CHOICE_SECONDS*actions;
+}
+function copyShift(s){return {workSeconds:0,walkSeconds:0,actions:0,...s,shift:{...s.shift}};}
 function projectStep(s,k){
  if(!available(s,k))return false;
- s.shift.left-=jobTime(s,k);
- s.shift.position=targetPos(s,k);
- s.cash+=effect(s.shift,k).delta;
+ const h=s.shift,to=targetPos(s,k),walk=travel(h.position,to),work=recipe(h.c,k).time;
+ h.left-=work+walk;
+ h.position=to;
+ s.cash+=effect(h,k).delta;
+ s.workSeconds+=work;
+ s.walkSeconds+=walk;
+ s.actions++;
  return true;
 }
 function projectWork(s,k){
@@ -183,7 +194,7 @@ function projectBatch(s){
  const dimOrders=c.dim?c.dimDemand-h.soldD:0;
  const openOrders=c.normalDemand-h.soldN+Math.max(0,dimOrders-h.dim)-h.normal;
  const limit=Math.max(0,Math.min(h.parts,openOrders));
- let best={x:h.soldN,y:h.soldD,manual:0,press:0,profit:profit(h)};
+ let best={x:h.soldN,y:h.soldD,manual:0,press:0,profit:profit(h),workSeconds:0,walkSeconds:0,actions:0};
  const manual=copyShift(s);
  for(let m=0;m<=limit;m++){
   const press=copyShift(manual);
@@ -193,8 +204,12 @@ function projectBatch(s){
    const dimLimit=Math.min(dim.shift.normal,Math.max(0,dimOrders-dim.shift.dim));
    for(let d=0;d<=dimLimit;d++){
     const sale=copyShift(dim);
-    if(projectWork(sale,'sell')&&profit(sale.shift)>best.profit){
-     best={x:sale.shift.soldN,y:sale.shift.soldD,manual:m,press:q,profit:profit(sale.shift)};
+    if(projectWork(sale,'sell')){
+     const value=profit(sale.shift);
+     if(value>best.profit||(value===best.profit&&routeSeconds(sale)<routeSeconds(best))){
+      const {workSeconds,walkSeconds,actions}=sale;
+      best={x:sale.shift.soldN,y:sale.shift.soldD,manual:m,press:q,profit:value,workSeconds,walkSeconds,actions};
+     }
     }
     if(d===dimLimit||!projectWork(dim,'upgrade'))break;
    }

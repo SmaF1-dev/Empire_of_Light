@@ -162,12 +162,16 @@ E.start(trainee);
 assert.equal(trainee.shift.stamina,86);
 assert.ok(E.plan(19,95).profit>E.plan(19,31).profit);
 
-let ideal=E.fresh(),played=0,rests=0,recharges=0;
+let ideal=E.fresh(),played=0,rests=0,recharges=0,longShifts=0;
+function choose(k){
+ E.tick(ideal,3);
+ complete(ideal,k);
+}
 function work(k){
  const h=ideal.shift,r=E.recipe(h.c,k);
- if(h.stamina<r.stamina){complete(ideal,'rest');rests++;}
- if(h.energy<r.energy){complete(ideal,'recharge');recharges++;}
- complete(ideal,k);
+ if(h.stamina<r.stamina){choose('rest');rests++;}
+ if(h.energy<r.energy){choose('recharge');recharges++;}
+ choose(k);
 }
 for(let d=0;d<E.N;d++){
  const opt=E.decisions(d,ideal.mask,ideal.cash)[0];assert.ok(E.start(ideal,opt.id));
@@ -179,12 +183,17 @@ for(let d=0;d<E.N;d++){
  assert.equal(h.soldN,p.x);
  assert.equal(h.soldD,p.y);
  assert.equal(E.profit(h),p.profit);
+ const elapsed=h.c.seconds-h.left,expected=p.workSeconds+p.walkSeconds+3*p.actions;
+ assert.equal(h.events.length,p.actions);
+ assert.ok(Math.abs(elapsed-expected)<1e-7);
+ assert.equal(h.c.seconds,Math.max(120,Math.ceil(expected-1e-8)));
+ if(h.c.seconds>120)longShifts++;
  if(ideal.phase==='shift')E.finish(ideal);
- played+=E.T-h.left;
+ played+=elapsed;
  assert.ok(ideal.cash>=0);E.next(ideal);
 }
 assert.equal(ideal.phase,'end');assert.equal(ideal.history.length,30);assert.ok(ideal.cash>=2850);assert.ok(ideal.met>=21);
-assert.ok(rests>0&&recharges>0);
+assert.ok(rests>0&&recharges>0&&longShifts>0);
 let cash=30;for(let d=0;d<E.N;d++){let p=E.plan(d,0);cash+=E.settle(p.profit,p.target,E.config(d,0).tax).net;}
 assert.ok(cash<2850);
-console.log('Campaign:',ideal.cash,'coins,',ideal.met,'plans,',ideal.totalSold,'sold,',rests,'rests,',recharges,'power purchases,',Math.round(played/60),'minutes of actions. No upgrades:',cash,'coins.');
+console.log('Campaign:',ideal.cash,'coins,',ideal.met,'plans,',ideal.totalSold,'sold,',rests,'rests,',recharges,'power purchases,',longShifts,'longer shifts,',Math.round(played/60),'minutes including decision time. No upgrades:',cash,'coins.');

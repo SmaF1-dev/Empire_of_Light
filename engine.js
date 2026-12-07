@@ -18,6 +18,7 @@ const markets=[
 ['Мировой рынок','Конкуренты снижают цены. Выигрывает эффективный цех.',13,16,25,11,25,39,12]];
 const has=(m,b)=>!!(m&b);
 const CHOICE_SECONDS=3;
+const REFUND_FEE=3;
 const workActions=['craft','manual','upgrade','sell','rest','recharge'];
 function shiftRules(day,m){
  const phase=Math.min(5,Math.floor(day/5)), a=markets[phase],v=day%5, jitter=[0,1,-1,2,-2][v];
@@ -73,43 +74,97 @@ function plan(day,mask){
  const {profit:upper}=simplex(rows,margins);
  const best=projectBatch({phase:'shift',mask,cash:Infinity,shift:newShift(c,Infinity)});
  const seconds=Math.max(T,Math.ceil(routeSeconds(best)-1e-8));
- const result={...best,seconds,upper,target:Math.max(1,Math.min(Math.ceil(best.profit*.85),Math.ceil(upper*.72)))};
+ const target=Math.max(1,Math.min(Math.ceil(best.profit*.85),Math.ceil(upper*.72)));
+ const result={...best,seconds,upper,target,net:settle(best.profit,target,c.tax).net};
  cache.set(key,result);return result;
 }
 function allowed(mask,cash){return UP.filter(u=>!(mask&u.id)&&(mask&u.need)===u.need&&cash>=u.price+20);}
 function settle(profit,target,tax){let bonus=profit>=target?Math.floor((profit-target)*.15)+3:-Math.ceil((target-profit)*.2);return {bonus,tax,net:profit+bonus-tax};}
-// Bellman recurrence implemented as a forward dominance DP: for a given day and mask a higher cash state dominates a lower one.
-function branch(day,mask,cash,choice){
- const u=UP.find(z=>z.id===choice);if(u){if(!allowed(mask,cash).includes(u))return null; mask|=u.id;cash-=u.price;}
- let p=plan(day,mask),c=shiftRules(day,mask);cash+=settle(p.profit,p.target,c.tax).net;
- if(cash<0)return null;
- let states=new Map([[mask,{cash,route:[choice]}]]);
- for(let d=day+1;d<N;d++){
-  let next=new Map();
-  for(const [m,s] of states)for(const a of [null,...allowed(m,s.cash)]){
-   let nm=m|(a?.id||0),bal=s.cash-(a?.price||0);let pl=plan(d,nm),co=shiftRules(d,nm);bal+=settle(pl.profit,pl.target,co.tax).net;
-   if(bal<0)continue;let old=next.get(nm);if(!old||bal>old.cash)next.set(nm,{cash:bal,route:s.route.concat(a?.id||0)});
+const bundleCache=new Map();
+function bundles(mask){
+ if(bundleCache.has(mask))return bundleCache.get(mask);
+ const choices=[{mask,cost:0,ids:[]}];
+ for(const u of UP){
+  for(const entry of choices.slice()){
+   if(!has(entry.mask,u.id)&&(entry.mask&u.need)===u.need){
+    choices.push({mask:entry.mask|u.id,cost:entry.cost+u.price,ids:[...entry.ids,u.id]});
+   }
   }
-  states=next;
  }
- return [...states.values()].sort((a,b)=>b.cash-a.cash)[0]||null;
+ bundleCache.set(mask,choices);
+ return choices;
+}
+// For each upgrade mask, a higher cash balance dominates lower balances.
+function projectDay(day,states,canBuy){
+ const next=new Map();
+ for(const [mask,state] of states){
+  const options=canBuy?bundles(mask):[{mask,cost:0,ids:[]}];
+  for(const option of options){
+   const cash=state.cash-option.cost;
+   if(option.cost&&cash<20)continue;
+   const balance=cash+plan(day,option.mask).net;
+   const previous=next.get(option.mask);
+   if(balance>=0&&(!previous||balance>previous.cash)){
+    next.set(option.mask,{cash:balance,route:[...state.route,option.ids]});
+   }
+  }
+ }
+ return next;
+}
+function branch(day,mask,cash,choice){
+ const u=UP.find(z=>z.id===choice);
+ if(u){mask|=u.id;cash-=u.price;}
+ let states=projectDay(day,new Map([[mask,{cash,route:[]}]]),Boolean(u));
+ for(let d=day+1;d<N;d++)states=projectDay(d,states,true);
+ const best=[...states.values()].sort((a,b)=>b.cash-a.cash)[0];
+ if(best&&u){
+  const [first,...rest]=best.route;
+  return {...best,route:[[choice,...first],...rest]};
+ }
+ return best;
 }
 function decisions(day,mask,cash){
  return [0,...allowed(mask,cash).map(u=>u.id)].map(id=>({id,...(branch(day,mask,cash,id)||{cash:-Infinity,route:[]})})).sort((a,b)=>b.cash-a.cash);
 }
-function fresh(){return {day:0,cash:30,mask:0,phase:'break',history:[],totalSold:0,met:0,investment:null};}
-function purchase(s,choice){
- if(s.phase!=='break'||s.investment)return false;
- const opts=decisions(s.day,s.mask,s.cash),chosen=opts.find(o=>o.id===choice);if(!chosen)return false;
- const u=UP.find(z=>z.id===choice);
- s.investment={id:choice,chosen:chosen.cash,best:opts[0].cash,bestId:opts[0].id};
- if(u){s.cash-=u.price;s.mask|=u.id;}return true;
+function investments(s){
+ return s.investments??(s.investment?[s.investment]:[]);
+}
+function fresh(){return {day:0,cash:30,mask:0,phase:'break',history:[],totalSold:0,met:0,investments:[]};}
+function investmentDecision(s,id){
+ const opts=decisions(s.day,s.mask,s.cash),chosen=opts.find(o=>o.id===id);
+ return {id,chosen:chosen.cash,best:opts[0].cash,bestId:opts[0].id};
+}
+function purchase(s,id){
+ if(s.phase!=='break')return false;
+ const u=allowed(s.mask,s.cash).find(item=>item.id===id);
+ if(!u)return false;
+ s.investments=[...investments(s),investmentDecision(s,id)];
+ s.cash-=u.price;
+ s.mask|=u.id;
+ return true;
+}
+function refundBlocker(s,id){
+ return UP.find(u=>has(s.mask,u.id)&&has(u.need,id));
+}
+function undoPurchase(s,id){
+ if(s.phase!=='break')return false;
+ const pending=investments(s),u=UP.find(item=>item.id===id);
+ if(!u||!has(s.mask,id)||!pending.some(purchase=>purchase.id===id)||refundBlocker(s,id))return false;
+ s.mask&=~u.id;
+ s.cash+=u.price-REFUND_FEE;
+ s.investments=pending.filter(purchase=>purchase.id!==id);
+ return true;
 }
 function start(s,choice=0){
  if(s.phase!=='break')return false;
- if(!s.investment&&!purchase(s,choice))return false;
- const c=config(s.day,s.mask);s.phase='shift';
- s.shift=newShift(c,s.cash);s.shift.plan=plan(s.day,s.mask);return true;
+ if(choice&&!purchase(s,choice))return false;
+ const c=config(s.day,s.mask);
+ const pending=investments(s).filter(u=>u.id);
+ s.shift=newShift(c,s.cash);
+ s.shift.plan=plan(s.day,s.mask);
+ s.shift.investments=pending.length?pending:[investmentDecision(s,0)];
+ s.phase='shift';
+ return true;
 }
 function newShift(c,cash){
  return {c,left:c.seconds,parts:c.parts,energy:c.energy,stamina:c.staminaMax,normal:0,dim:0,soldN:0,soldD:0,spent:0,revenue:0,events:[],job:null,position:{x:57,floor:0},startedCash:cash};
@@ -240,23 +295,56 @@ function tick(s,dt){
 }
 function finish(s){
  if(s.phase!=='shift')return false;let h=s.shift,p=profit(h),r=settle(p,h.plan.target,h.c.tax);s.cash+=r.bonus-r.tax;s.totalSold+=h.soldN+h.soldD;if(p>=h.plan.target)s.met++;
- s.history.push({day:s.day,cash:s.cash,profit:p,bonus:r.bonus,tax:r.tax,target:h.plan.target,plan:h.plan,soldN:h.soldN,soldD:h.soldD,unsold:h.normal+h.dim,events:h.events,investment:s.investment,interrupted:!!h.job});h.job=null;s.phase='report';return true;
+ s.history.push({day:s.day,cash:s.cash,profit:p,bonus:r.bonus,tax:r.tax,target:h.plan.target,plan:h.plan,soldN:h.soldN,soldD:h.soldD,unsold:h.normal+h.dim,events:h.events,investments:h.investments??investments(s),interrupted:!!h.job});h.job=null;s.phase='report';return true;
 }
-function next(s){if(s.phase!=='report')return false;if(s.day===N-1||s.cash<0){s.phase='end';return true;}s.day++;s.phase='break';s.shift=null;s.investment=null;return true;}
+function next(s){
+ if(s.phase!=='report')return false;
+ const r=s.history.at(-1);
+ if(!r||r.day!==s.day||r.profit<r.target)return false;
+ if(s.day===N-1||s.cash<0){s.phase='end';return true;}
+ s.day++;s.phase='break';s.shift=null;s.investments=[];
+ return true;
+}
+function canReplay(s){
+ if(!s.shift)return false;
+ if(s.phase==='shift')return true;
+ return (s.phase==='report'||s.phase==='end')&&s.history.at(-1)?.day===s.day;
+}
+function replay(s){
+ if(!canReplay(s))return false;
+ const h=s.shift,r=s.phase==='shift'?null:s.history.at(-1);
+ // Older saves can recover the starting cash from the balance and settlement.
+ const net=r?r.profit+r.bonus-r.tax:profit(h);
+ const startedCash=Number.isFinite(h.startedCash)?h.startedCash:s.cash-net;
+ if(r){
+  s.history.pop();
+  s.totalSold-=r.soldN+r.soldD;
+  if(r.profit>=r.target)s.met--;
+ }
+ s.cash=startedCash;
+ s.phase='break';
+ s.shift=null;
+ return true;
+}
 function normalize(s){
+ if(s?.investment){
+  if(s.phase==='shift'&&s.shift&&!s.shift.investments)s.shift.investments=[s.investment];
+  s.investments=investments(s).filter(u=>u.id);
+  delete s.investment;
+ }
  if(s?.shift&&s.phase==='shift'){
   const h=s.shift,c=config(s.day,s.mask);
   h.c={...c,...h.c,baseEnergy:c.baseEnergy};
-  if(!Number.isFinite(h.stamina))h.stamina=h.c.staminaMax;
   if(!c.dimPrice){
    // Honor lamps already made or in progress on a legacy shift.
    const committed=h.soldD+h.dim+Number(h.job?.k==='upgrade');
    h.c.dimDemand=Math.min(h.c.dimDemand,committed);
    if(!h.c.dimDemand)h.c.dimPrice=0;
   }
+  if(!Number.isFinite(h.stamina))h.stamina=h.c.staminaMax;
  }
  return s;
 }
-const API={N,T,UP,markets,workActions,has,config,simplex,plan,allowed,settle,decisions,fresh,purchase,start,available,unavailable,recipe,normalize,targetPos,travel,jobTime,profit,begin,move,tick,finish,next};
+const API={N,T,UP,REFUND_FEE,markets,workActions,has,config,simplex,plan,allowed,settle,decisions,fresh,investments,purchase,refundBlocker,undoPurchase,start,available,unavailable,recipe,normalize,targetPos,travel,jobTime,profit,begin,move,tick,finish,next,canReplay,replay};
 if(typeof module!=='undefined')module.exports=API;else root.Engine=API;
 })(globalThis);

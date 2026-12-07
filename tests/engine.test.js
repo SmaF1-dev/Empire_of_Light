@@ -15,7 +15,12 @@ assert.equal(s.phase,'report');
 assert.ok(s.cash<30);
 assert.equal(E.tick(s,120),null);
 assert.equal(s.history.length,1);
-E.next(s);assert.equal(s.phase,'break');
+assert.equal(E.next(s),false);
+assert.equal(s.phase,'report');
+assert.equal(E.replay(s),true);
+assert.equal(s.phase,'break');
+assert.equal(s.day,0);
+assert.equal(s.cash,30);
 assert.equal(E.tick(s,65),null);
 assert.equal(E.simplex([[2,1,10],[1,2,8]],[4,5]).profit,26);
 assert.deepEqual(E.simplex([[1,1,1,5]],[1,2,3]).values,[0,0,5]);
@@ -38,13 +43,93 @@ assert.equal(E.begin(a,'upgrade'),false);
 E.finish(a);assert.equal(a.history[0].soldN,1);
 let b=E.fresh();b.cash=200;
 assert.equal(E.purchase(b,1),true);assert.equal(b.phase,'break');assert.equal(b.cash,155);
-assert.equal(E.purchase(b,2),false);assert.equal(E.tick(b,65),null);assert.equal(E.start(b),true);assert.equal(b.cash,155);
+assert.equal(E.purchase(b,1),false);assert.equal(E.tick(b,65),null);assert.equal(E.start(b),true);assert.equal(b.cash,155);
 assert.equal(E.move(b,{floor:1,x:38}),true);E.tick(b,7);assert.equal(b.shift.job,null);
 
 function complete(state,k){
  assert.equal(E.begin(state,k),true,E.unavailable(state,k));
  E.tick(state,state.shift.job.duration);
 }
+
+const refund=E.fresh();refund.cash=300;
+assert.equal(E.undoPurchase(refund,64),false);
+assert.equal(E.purchase(refund,1),true);
+assert.equal(E.purchase(refund,4),true);
+assert.equal(E.purchase(refund,64),true);
+assert.equal(E.undoPurchase(refund,1),false);
+assert.equal(E.refundBlocker(refund,1).id,4);
+assert.equal(refund.cash,115);
+assert.equal(E.undoPurchase(refund,64),true);
+assert.equal(E.undoPurchase(refund,64),false);
+assert.equal(refund.cash,147);
+assert.equal(refund.mask,5);
+assert.equal(E.undoPurchase(refund,4),true);
+assert.equal(refund.cash,249);
+assert.equal(refund.mask,1);
+assert.deepEqual(refund.investments.map(u=>u.id),[1]);
+
+const legacyPurchase=E.normalize({...E.fresh(),cash:55,mask:1,investments:undefined,investment:{id:1}});
+assert.equal(E.undoPurchase(legacyPurchase,1),true);
+assert.equal(legacyPurchase.cash,97);
+
+const encore=E.fresh();encore.cash=100;
+assert.equal(E.replay(encore),false);
+assert.equal(E.start(encore,1),true);
+const original=structuredClone(encore.shift);
+complete(encore,'craft');complete(encore,'sell');
+assert.equal(E.begin(encore,'craft'),true);
+E.tick(encore,1);
+assert.equal(E.replay(encore),true);
+assert.equal(encore.phase,'break');
+assert.equal(encore.shift,null);
+assert.equal(E.start(encore),true);
+assert.deepEqual(encore.shift,original);
+assert.equal(encore.cash,55);
+assert.equal(encore.mask,1);
+assert.equal(encore.investments[0].id,1);
+
+for(let i=0;i<6;i++)complete(encore,'craft');
+complete(encore,'sell');
+E.finish(encore);
+assert.equal(encore.totalSold,6);
+assert.equal(encore.met,1);
+delete encore.shift.startedCash;
+assert.equal(E.replay(encore),true);
+assert.equal(encore.history.length,0);
+assert.equal(encore.totalSold,0);
+assert.equal(encore.met,0);
+assert.equal(encore.cash,55);
+assert.equal(E.start(encore),true);
+for(let i=0;i<7;i++)complete(encore,'craft');
+complete(encore,'sell');
+E.finish(encore);E.next(encore);
+assert.equal(encore.totalSold,7);
+assert.equal(encore.met,1);
+const previousResult=encore.history[0],beforeTraining=encore.cash;
+assert.equal(E.start(encore,64),true);
+E.finish(encore);
+assert.equal(E.next(encore),false);
+assert.equal(E.replay(encore),true);
+assert.equal(E.undoPurchase(encore,1),false);
+assert.equal(E.undoPurchase(encore,64),true);
+assert.equal(encore.phase,'break');
+assert.equal(encore.shift,null);
+assert.equal(encore.cash,beforeTraining-E.REFUND_FEE);
+assert.equal(encore.mask,1);
+assert.deepEqual(encore.investments,[]);
+assert.equal(encore.totalSold,7);
+assert.equal(encore.met,1);
+assert.deepEqual(encore.history,[previousResult]);
+assert.equal(E.purchase(encore,2),true);
+
+const broke=E.fresh();broke.cash=2;E.start(broke);
+E.finish(broke);
+assert.equal(E.next(broke),false);
+assert.equal(broke.phase,'report');
+assert.equal(E.replay(broke),true);
+assert.equal(broke.phase,'break');
+assert.equal(broke.cash,2);
+assert.equal(broke.history.length,0);
 
 for(let day=0;day<E.N;day++){
  const market=E.config(day,255);
@@ -153,10 +238,9 @@ const trainee=E.fresh();trainee.day=20;trainee.cash=1000;
 assert.equal(E.purchase(trainee,128),false);
 assert.equal(E.purchase(trainee,64),true);
 assert.equal(trainee.cash,965);
-assert.equal(E.purchase(trainee,128),false);
 E.start(trainee);
 assert.equal(trainee.shift.stamina,61);
-E.finish(trainee);E.next(trainee);
+assert.equal(E.replay(trainee),true);
 assert.equal(E.purchase(trainee,128),true);
 E.start(trainee);
 assert.equal(trainee.shift.stamina,86);
@@ -174,7 +258,9 @@ function work(k){
  choose(k);
 }
 for(let d=0;d<E.N;d++){
- const opt=E.decisions(d,ideal.mask,ideal.cash)[0];assert.ok(E.start(ideal,opt.id));
+ const opt=E.decisions(d,ideal.mask,ideal.cash)[0];
+ for(const id of opt.route[0])assert.equal(E.purchase(ideal,id),true);
+ assert.equal(E.start(ideal),true);
  const h=ideal.shift,p=h.plan;
  for(let i=0;i<p.manual;i++)work(h.c.press?'manual':'craft');
  for(let i=0;i<p.press;i++)work('craft');
@@ -190,9 +276,9 @@ for(let d=0;d<E.N;d++){
  if(h.c.seconds>120)longShifts++;
  if(ideal.phase==='shift')E.finish(ideal);
  played+=elapsed;
- assert.ok(ideal.cash>=0);E.next(ideal);
+ assert.ok(ideal.cash>=0);assert.equal(E.next(ideal),true);
 }
-assert.equal(ideal.phase,'end');assert.equal(ideal.history.length,30);assert.ok(ideal.cash>=2850);assert.ok(ideal.met>=21);
+assert.equal(ideal.phase,'end');assert.equal(ideal.history.length,30);assert.ok(ideal.cash>=2850);assert.equal(ideal.met,30);
 assert.ok(rests>0&&recharges>0&&longShifts>0);
 let cash=30;for(let d=0;d<E.N;d++){let p=E.plan(d,0);cash+=E.settle(p.profit,p.target,E.config(d,0).tax).net;}
 assert.ok(cash<2850);

@@ -7,6 +7,11 @@
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .bulletin{color:#e7ba83;font-size:12px;border-left:3px solid #b89060;line-height:1.35;padding:8px 10px}
 .panel{overflow-x:hidden}
+.dialog{overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#536885 #111b2b}
+.dialog:before{top:0;left:0}
+.dialog:after{right:0;bottom:0}
+.item-refund{min-height:32px;margin-top:8px;padding:4px 8px;font-size:12px}
+.refund-blocker{display:block;margin-top:4px}
 .break-options{display:grid;grid-template-columns:1fr 1fr;gap:7px}.break-options .buttonwide{padding:7px 5px;font-size:13px}
 .break-options button[aria-expanded="true"]{border-color:var(--green);background:#193932}
 .action:disabled{opacity:.72}.action .why{color:#efb77e}

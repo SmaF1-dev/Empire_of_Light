@@ -17,6 +17,27 @@ function newGame(t){s=E.fresh();tutorial=t;choice=0;investmentView='';viewTree=f
 function confirmNew(t){if(load()){dialog('<h2>Начать сначала?</h2><p>Текущее прохождение будет заменено.</p><div class="actions"><button data-dialog="cancel">Отмена</button><button class="primary" data-dialog="'+(t?'tutorial':'new')+'">Начать</button></div>');}else newGame(t);}
 function dialog(html){paused=true;$('overlay').hidden=false;$('dialog').innerHTML=html;}
 function closeDialog(){$('overlay').hidden=true;paused=shown==='home';last=performance.now();}
+function replayButton(primary=false){
+ return '<button class="buttonwide'+(primary?' primary':'')+'" data-action="replay">Переиграть смену</button>';
+}
+function showPause(){
+ const replay=s.phase==='shift'?'<button class="buttonwide" data-dialog="ask-replay">Переиграть смену</button>':'';
+ dialog('<h2>Пауза</h2><p>Время остановлено. Прогресс сохранён.</p><div class="actions"><button data-dialog="home">Главное меню</button><button class="primary" data-dialog="cancel">Продолжить</button></div>'+replay);
+}
+function refundTerms(u){
+ return 'Возврат '+fmt(u.price-E.REFUND_FEE)+' мон. Штраф '+fmt(E.REFUND_FEE)+' мон.';
+}
+function confirmUndoPurchase(id){
+ if(s.phase!=='break'||!E.investments(s).some(purchase=>purchase.id===id)||E.refundBlocker(s,id))return;
+ const u=E.UP.find(item=>item.id===id);
+ if(!u)return;
+ dialog('<h2>Отменить '+(u.stamina?'тренировку':'покупку')+'?</h2><p>'+u.name+'. '+refundTerms(u)+'</p><div class="actions"><button data-dialog="cancel">Назад</button><button class="primary" data-dialog="undo-purchase" data-upgrade="'+u.id+'">Подтвердить отмену</button></div>');
+}
+function confirmReplay(fromPause=false){
+ if(!E.canReplay(s))return;
+ const back=fromPause?'pause':'cancel';
+ dialog('<h2>Переиграть смену '+(s.day+1)+'?</h2><p>Результат попытки будет удалён, а касса вернётся к началу смены. В перерыве можно купить или отменить отдельные улучшения перед новым стартом.</p><div class="actions"><button data-dialog="'+back+'">Назад</button><button class="primary" data-dialog="replay">Вернуться в перерыв</button></div>');
+}
 function meter(v,max,cl=''){return '<div class="meter '+cl+'"><i style="width:'+Math.max(0,Math.min(100,max?v/max*100:0))+'%"></i></div>';}
 function row(label,value,cl=''){return '<div class="row"><span>'+label+'</span><b class="'+cl+'">'+value+'</b></div>';}
 function resourceMeter(label,value,max,color,control=''){
@@ -105,20 +126,22 @@ function world(){
 }
 function breakPanel(){
  const m=s.mask|choice,c=E.config(s.day,m),p=E.plan(s.day,m),base=E.plan(s.day,s.mask),tax=c.tax,gym=investmentView==='gym';
- const selected=E.UP.find(u=>u.id===choice);
- let html='<h2>Перед сменой</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('План прибыли',fmt(p.target),'gold')+row('Налог и расходы',fmt(tax))+row('Выносливость на смену',c.staminaMax+' ед.')+row('Время смены',time(c.seconds))+row('Цель контракта',fmt(GOAL),'green')+row('Выполнено планов',s.met+' / '+NEED)+'</div>';
+ const selected=E.UP.find(u=>u.id===choice),purchased=new Set(E.investments(s).map(u=>u.id));
+ let html='<h2>Перед сменой</h2>'+tip()+'<div class="section bulletin">'+c.bulletin+'</div><div class="section">'+row('План прибыли',fmt(p.target),'gold')+row('Налог и расходы',fmt(tax))+row('Выносливость на смену',c.staminaMax+' ед.')+row('Время смены',time(c.seconds))+row('Цель контракта',fmt(GOAL),'green')+row('Выполнено планов',s.met+' / '+E.N)+'</div>';
  html+='<div class="section"><h3>Спрос на сегодня</h3>'+order('lamp','Обычная лампа','Цена '+c.price+' · себестоимость '+c.baseCost,c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','Лампа с диммером','Цена '+c.dimPrice+(c.dim?' · себестоимость '+(c.baseCost+c.dimCost):' · нужен участок'),c.dimDemand):'')+'</div>';
  html+='<div class="break-options"><button class="buttonwide" data-action="shop" aria-expanded="'+(investmentView==='shop')+'">Доска улучшений</button><button class="buttonwide" data-action="gym" aria-expanded="'+gym+'">Спортзал</button></div>';
  if(investmentView){
- if(gym)html+='<p class="note">За перерыв можно пройти одну тренировку или купить оборудование. В начале каждой смены запас выносливости полный.</p>';
- if(s.investment)html+='<p class="note">Следующее улучшение доступно после смены.</p>';
+ if(gym)html+='<p class="note">В начале каждой смены запас выносливости полный.</p>';
+ html+='<p class="note">Можно отменить покупки перед этой сменой. Штраф за каждую отмену 3 мон.</p>';
  html+='<div id="investmentOptions" class="shop">';
- if(!gym&&!s.investment)html+='<div class="item '+(choice===0?'selected':'')+'" data-buy="0" tabindex="0" role="button"><b>Оставить деньги в кассе</b><p>Можно накопить на следующий этаж.</p></div>';
+ if(!gym)html+='<div class="item '+(choice===0?'selected':'')+'" data-buy="0" tabindex="0" role="button"><b>Оставить деньги в кассе</b><p>Можно накопить на следующий этаж.</p></div>';
  for(let u of E.UP.filter(u=>Boolean(u.stamina)===gym)){
-  const owned=E.has(s.mask,u.id),open=(s.mask&u.need)===u.need,aff=s.cash>=u.price+20,ok=!s.investment&&!owned&&open&&aff;
+  const owned=E.has(s.mask,u.id),open=(s.mask&u.need)===u.need,aff=s.cash>=u.price+20,ok=!owned&&open&&aff;
   const up=E.plan(s.day,s.mask|u.id),delta=up.profit-base.profit,tc=E.config(s.day,s.mask|u.id).tax-E.config(s.day,s.mask).tax;
-  const state=owned?(gym?'Пройдено':'Установлено'):!open?'Требуется «'+upName(u.need)+'»':s.investment?'Доступно после смены':!aff?'Нужно ещё '+fmt(u.price+20-s.cash)+' мон. с учётом резерва':'Доступно';
-  html+='<div class="item '+(choice===u.id?'selected ':'')+(!ok?'unavailable':'')+'" '+(ok?'data-buy="'+u.id+'" tabindex="0" role="button"':'')+'><div class="row"><img src="'+asset(u.art)+'" alt=""><div class="details"><b>'+u.name+'</b><div class="row"><small>Цена</small><b class="gold">'+fmt(u.price)+'</b></div></div></div><p>'+u.desc+'</p>'+(!owned&&open?'<small>Прибыль по прогнозу: '+fmt(up.profit)+' <b class="'+(delta-tc>=0?'green':'red')+'">('+sign(delta-tc)+' с учётом расходов)</b></small>':'')+'<div><small class="'+(owned?'owned':'muted')+'">'+state+'</small></div></div>';
+  const pending=purchased.has(u.id),blocker=pending?E.refundBlocker(s,u.id):null;
+  const state=owned?(gym?'Пройдено':'Установлено'):!open?'Требуется «'+upName(u.need)+'»':!aff?'Нужно ещё '+fmt(u.price+20-s.cash)+' мон. с учётом резерва':'Доступно';
+  const refund=pending?'<button class="item-refund" data-action="undo-purchase" data-upgrade="'+u.id+'"'+(blocker?' disabled':'')+'>'+(gym?'Отменить тренировку':'Отменить покупку')+'</button>'+(blocker?'<small class="refund-blocker">Сначала отмени «'+blocker.name+'»</small>':''):'';
+  html+='<div class="item '+(choice===u.id?'selected ':'')+(!ok&&!pending?'unavailable':'')+'" '+(ok?'data-buy="'+u.id+'" tabindex="0" role="button"':'')+'><div class="row"><img src="'+asset(u.art)+'" alt=""><div class="details"><b>'+u.name+'</b><div class="row"><small>Цена покупки</small><b class="gold">'+fmt(u.price)+' мон.</b></div></div></div><p>'+u.desc+'</p><div><small>Цена продажи '+fmt(u.price-E.REFUND_FEE)+' мон. · штраф '+fmt(E.REFUND_FEE)+' мон.</small></div>'+(!owned&&open?'<small>Прибыль по прогнозу: '+fmt(up.profit)+' <b class="'+(delta-tc>=0?'green':'red')+'">('+sign(delta-tc)+' с учётом расходов)</b></small>':'')+'<div><small class="'+(owned?'owned':'muted')+'">'+state+'</small></div>'+refund+'</div>';
  }
  html+='</div>';
  }
@@ -134,9 +157,9 @@ function shiftPanel(){
  html+='<div class="section"><h3>Спрос покупателей</h3><p class="note">Выполнение смены зависит от прибыли. Здесь видно, сколько ламп ещё готовы купить.</p>'+order('lamp','Обычная','Цена '+c.price+' · осталось '+Math.max(0,c.normalDemand-h.soldN),h.soldN+' / '+c.normalDemand)+(c.dimDemand?'<hr style="border:0;border-top:1px solid #34465d;margin:9px 0">'+order('dimmer','С диммером','Цена '+c.dimPrice+(c.dim?' · осталось '+(c.dimDemand-h.soldD):' · участок закрыт'),h.soldD+' / '+c.dimDemand):'')+'</div>';
  html+='<button class="buttonwide" data-action="finish">Завершить смену</button>';return html;
 }
-function investNode(r){let a=r.investment;if(!a)return '';let diff=a.best-a.chosen;return '<div class="node '+(diff>0?'warn':'')+'"><b>'+upName(a.id)+'</b>'+(diff>0?'<div class="branch">В этой точке выгоднее: '+upName(a.bestId)+'. Потенциальный итог контракта выше на '+fmt(diff)+' мон. при лучшем дальнейшем выпуске.</div>':'<div class="note">Решение не уступает другим доступным вариантам в расчёте.</div>')+'</div>';}
+function investNode(a){let diff=a.best-a.chosen;return '<div class="node '+(diff>0?'warn':'')+'"><b>'+upName(a.id)+'</b>'+(diff>0?'<div class="branch">В этой точке выгоднее: '+upName(a.bestId)+'. Потенциальный итог контракта выше на '+fmt(diff)+' мон. при лучшем дальнейшем выпуске.</div>':'<div class="note">Решение не уступает другим доступным вариантам в расчёте.</div>')+'</div>';}
 function tree(r){
- let h='<div class="tree">'+investNode(r);
+ let h='<div class="tree">'+E.investments(r).map(investNode).join('');
  if(!r.events.length)h+='<div class="node warn">Ни одной производственной операции.</div>';
  for(let e of r.events){let diff=e.alt?e.alt.best-e.alt.chosen:0;
  h+='<div class="node '+(diff>0?'warn':'')+'"><time>'+time(e.time)+'</time>'+e.label+(e.delta?' <b class="'+(e.delta>0?'green':'gold')+'">'+sign(e.delta)+'</b>':'')+(diff>=2?'<div class="branch">В тот момент выгоднее могла быть операция «'+names[e.alt.bestK]+'». Оценка доступной прибыли выше на '+fmt(diff)+' мон.</div>':'')+'</div>';}
@@ -147,13 +170,15 @@ function tree(r){
 function reportPanel(){
  let r=s.history.at(-1),met=r.profit>=r.target;
  let h='<h2>Итоги смены</h2>'+tip()+'<div class="section"><b class="'+(met?'green':'red')+'">'+(met?'План выполнен':'План не выполнен')+'</b>'+meter(r.profit,r.target)+row('Прибыль / план',fmt(r.profit)+' / '+fmt(r.target))+'</div><div class="section report-list"><div><span>Продано обычных</span><b>'+r.soldN+'</b></div><div><span>Продано с диммером</span><b>'+r.soldD+'</b></div><div><span>Прибыль от продаж</span><b class="'+(r.profit>=0?'green':'red')+'">'+sign(r.profit)+'</b></div><div><span>'+(r.bonus>=0?'Премия':'Штраф')+'</span><b class="'+(r.bonus>=0?'green':'red')+'">'+sign(r.bonus)+'</b></div><div><span>Налог и обслуживание</span><b class="red">-'+fmt(r.tax)+'</b></div><div><span>Касса</span><b class="gold total">'+fmt(r.cash)+'</b></div></div>';
- h+='<button class="primary buttonwide" data-action="next">'+(s.cash<0||s.day===E.N-1?'Итог контракта':'Перерыв между сменами')+'</button>';
+ if(met)h+='<button class="primary buttonwide" data-action="next">'+(s.cash<0||s.day===E.N-1?'Итог контракта':'Перерыв между сменами')+'</button>';
+ else h+='<p class="note">Выполни план этой смены, чтобы перейти к следующей.</p>';
+ if(E.canReplay(s))h+=replayButton(!met);
  h+='<button class="buttonwide" data-action="tree">'+(viewTree?'Скрыть дерево решений':'Дерево решений')+'</button>';
  if(viewTree)h+='<p class="note">Прогноз сравнивает выпуск партиями. В расчёт входят переходы, отдых и покупка электричества.</p>'+tree(r);
  return h;
 }
 function endPanel(){let win=s.cash>=GOAL&&s.met>=NEED&&s.day===E.N-1;
- return '<h2 class="end-title">'+(win?'Международная сеть':s.cash<0?'Банкротство':'Контракт завершён')+'</h2><div class="section">'+row('Итоговая касса',fmt(s.cash)+' / '+fmt(GOAL),s.cash>=GOAL?'green':'red')+row('Успешные смены',s.met+' / '+NEED,s.met>=NEED?'green':'red')+row('Продано ламп',s.totalSold)+row('Улучшения',E.UP.filter(u=>E.has(s.mask,u.id)).length+' / '+E.UP.length)+'</div><p class="note">'+(win?'Ты выполнил контракт и превратил маленький цех в международного поставщика.':'Для победы нужно завершить все смены, накопить '+fmt(GOAL)+' монет и выполнить минимум '+NEED+' планов.')+'</p><button class="buttonwide" data-action="history">Весь путь компании</button><button class="primary buttonwide" data-action="home">Главное меню</button>';
+ return '<h2 class="end-title">'+(win?'Международная сеть':s.cash<0?'Банкротство':'Контракт завершён')+'</h2><div class="section">'+row('Итоговая касса',fmt(s.cash)+' / '+fmt(GOAL),s.cash>=GOAL?'green':'red')+row('Успешные смены',s.met+' / '+E.N,s.met>=NEED?'green':'red')+row('Продано ламп',s.totalSold)+row('Улучшения',E.UP.filter(u=>E.has(s.mask,u.id)).length+' / '+E.UP.length)+'</div><p class="note">'+(win?'Ты выполнил контракт и превратил маленький цех в международного поставщика.':'Для победы нужно завершить кампанию и накопить '+fmt(GOAL)+' монет.')+'</p><button class="buttonwide" data-action="history">Весь путь компании</button>'+(E.canReplay(s)?replayButton():'')+'<button class="primary buttonwide" data-action="home">Главное меню</button>';
 }
 function render(force=false){
  if(!s||shown!=='game')return;status();world();
@@ -163,7 +188,7 @@ function render(force=false){
  if(html!==lastPanel||force){let old=$('panel').scrollTop;$('panel').innerHTML=html;$('panel').scrollTop=old;lastPanel=html;}
 }
 function notify(msg){notice=msg;setTimeout(()=>{if(notice===msg)notice='';},2200);}
-function action(k){
+function action(k,upgrade){
  if(!s||shown!=='game'||paused)return;
  if((k==='gym'||k==='shop')&&s.phase==='break'){
   investmentView=investmentView===k?'':k;choice=0;render(true);
@@ -171,19 +196,47 @@ function action(k){
   return;
  }
  if(k==='purchase'&&s.phase==='break'&&choice){if(E.purchase(s,choice)){notice=investmentView==='gym'?'Тренировка завершена. Максимум выносливости вырос.':'Оборудование установлено.';choice=0;save();render(true);}return;}
+ if(k==='undo-purchase'){confirmUndoPurchase(upgrade);return;}
+ if(k==='replay'){confirmReplay();return;}
  if(k==='start'&&s.phase==='break'){if(E.start(s,0)){choice=0;investmentView='';notice='';save();$('panel').scrollTop=0;render(true);}return;}
  if(E.workActions.includes(k)){if(s.phase!=='shift')return;if(E.begin(s,k)){save();render(true);}else notify(E.unavailable(s,k)||'Действие недоступно.');return;}
  if(k==='finish'&&s.phase==='shift'){let p=E.profit(s.shift);dialog('<h2>Закончить работу?</h2><p>Прибыль сейчас: '+fmt(p)+' из '+fmt(s.shift.plan.target)+'. Непроданные лампы не принесут денег. Незавершённая операция будет отменена.</p><div class="actions"><button data-dialog="cancel">Вернуться</button><button class="primary" data-dialog="finish">Завершить</button></div>');return;}
  if(k==='tree'){viewTree=!viewTree;render(true);return;}
- if(k==='next'){E.next(s);choice=0;viewTree=false;investmentView=s.day===1?'shop':'';save();$('panel').scrollTop=0;render(true);return;}
+ if(k==='next'){if(E.next(s)){choice=0;viewTree=false;investmentView=s.day===1?'shop':'';save();$('panel').scrollTop=0;render(true);}return;}
  if(k==='home'){openHome();return;}
  if(k==='history'){dialog('<h2>Путь компании</h2>'+s.history.map(r=>'<details><summary>Смена '+(r.day+1)+' · касса '+fmt(r.cash)+'</summary>'+tree(r)+'</details>').join('')+'<button class="buttonwide" data-dialog="cancel">Закрыть</button>');}
 }
 $('newBtn').onclick=()=>confirmNew(false);$('tutorialBtn').onclick=()=>confirmNew(true);
 $('continueBtn').onclick=()=>{let o=load();if(!o)return;s=o.s;tutorial=o.tutorial;choice=0;viewTree=false;investmentView='';notice='';showGame();};
-$('menuBtn').onclick=()=>dialog('<h2>Пауза</h2><p>Время остановлено. Прогресс сохранён.</p><div class="actions"><button data-dialog="home">Главное меню</button><button class="primary" data-dialog="cancel">Продолжить</button></div>');
-$('dialog').addEventListener('click',e=>{let k=e.target.closest('[data-dialog]')?.dataset.dialog;if(!k)return;if(k==='cancel')closeDialog();if(k==='new'||k==='tutorial'){closeDialog();newGame(k==='tutorial');}if(k==='home'){save();openHome();}if(k==='finish'){closeDialog();E.finish(s);viewTree=true;save();$('panel').scrollTop=0;render(true);}});
-document.addEventListener('click',e=>{let t=e.target.closest('[data-action]');if(t&&!t.disabled){action(t.dataset.action);return;}let b=e.target.closest('[data-buy]');if(b&&!paused&&s?.phase==='break'){choice=Number(b.dataset.buy);render(true);}});
+$('menuBtn').onclick=showPause;
+$('dialog').addEventListener('click',e=>{
+ const button=e.target.closest('[data-dialog]'),k=button?.dataset.dialog;
+ if(k==='cancel')closeDialog();
+ if(k==='new'||k==='tutorial'){closeDialog();newGame(k==='tutorial');}
+ if(k==='home'){save();openHome();}
+ if(k==='finish'){closeDialog();E.finish(s);viewTree=true;save();$('panel').scrollTop=0;render(true);}
+ if(k==='pause')showPause();
+ if(k==='ask-replay')confirmReplay(true);
+ if(k==='undo-purchase'){
+  const id=Number(button.dataset.upgrade);
+  if(E.undoPurchase(s,id)){
+   const u=E.UP.find(item=>item.id===id);
+   closeDialog();
+   choice=0;
+   notice='Возвращено '+fmt(u.price-E.REFUND_FEE)+' мон. Штраф '+fmt(E.REFUND_FEE)+' мон.';
+   save();render(true);
+  }
+ }
+ if(k==='replay'){
+  if(E.replay(s)){
+   closeDialog();
+   choice=0;viewTree=false;facing=1;
+   investmentView='shop';notice='';
+   save();$('panel').scrollTop=0;render(true);
+  }
+ }
+});
+document.addEventListener('click',e=>{let t=e.target.closest('[data-action]');if(t&&!t.disabled){action(t.dataset.action,Number(t.dataset.upgrade));return;}let b=e.target.closest('[data-buy]');if(b&&!paused&&s?.phase==='break'){choice=Number(b.dataset.buy);render(true);}});
 $('scene').addEventListener('click',e=>{if(e.target.closest('button')||paused||s?.phase!=='shift'||s.shift.job)return;let z=$('scene').getBoundingClientRect(),x=Math.max(8,Math.min(94,(e.clientX-z.left)/z.width*100)),y=(e.clientY-z.top)/z.height;let f=y<.313?2:y<.629?1:0;if(f===2&&!E.has(s.mask,2)||f===1&&!E.has(s.mask,1)){notify('Сначала открой этот этаж.');return;}if(E.move(s,{x,floor:f}))render(true);});
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){if(!$('overlay').hidden)closeDialog();else if(shown==='game')$('menuBtn').click();return;}
